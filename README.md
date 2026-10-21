@@ -215,22 +215,23 @@ Windows 直接双击仓库里的 `dsh-pet-ng.cmd`；macOS / Linux 运行 `./dsh-
 
 ### 把它当状态灯用
 
-6 个档位（思考 / 干活 / 收尾 / 等你确认 / 成功 / 出错）原本是给 agent 会话用的。
-现在没有 agent 了，于是把入口开放出来：任何脚本、IDE 插件、CI 都能点亮它。
+8 个档位（思考 / 干活 / 收尾 / 等你确认 / 成功 / 出错 / 上下文压缩 / 子代理）原本是给
+agent 会话用的。现在把入口开放出来：任何脚本、IDE 插件、CI、dsh-tui 桥接插件都能点亮它。
 
 ```sh
 node tools/pet-status.mjs working "跑测试"     # 切「干活」，气泡显示「跑测试」
 node tools/pet-status.mjs success              # 切「成功」
 node tools/pet-status.mjs clear                # 熄灭，回到空闲
 
-# 或者直接用接口（不依赖仓库里的脚本）
+# 或者直接用接口（多会话可带 sessionId/sessionName；不传时保持旧的全局兼容行为）
 curl -s -X POST http://127.0.0.1:7340/dsh-pet-ng-7340/work-status \
      -H 'content-type: application/json' \
-     -d '{"state":"waiting","text":"等你确认一下"}'
+     -d '{"sessionId":"session-a","sessionName":"前端会话","state":"waiting","text":"等你确认一下"}'
 ```
 
-`ttlSec`（默认 900 秒）到期自动熄灭——脚本崩了也不会让宠物永远卡在「干活」里。
-状态是全局的，只有开了设置里「状态灯」开关的宠物会演。
+`ttlSec`（默认 900 秒）到期只清对应会话——脚本崩了也不会让宠物永远卡在「干活」里。
+多会话按优先级聚合展示，状态、会话名与文案始终来自同一条会话；只有开了设置里「状态灯」
+开关的宠物会演。
 
 ---
 

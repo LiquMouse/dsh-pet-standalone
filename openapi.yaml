@@ -377,32 +377,34 @@ paths:
     post:
       tags: [Action]
       operationId: setWorkStatus
-      summary: 点亮/熄灭桌宠的状态灯（本机任务状态）
+      summary: 点亮/熄灭桌宠的状态灯（支持按会话聚合）
       description: |
-        **本机任务状态灯**：任何脚本、IDE 插件、CI、agent 都可以让桌宠显示当前任务的状态。
-
-        离开 DeepSeek Harness 之后，6 个档位里只有「思考 / 成功 / 出错」还能被对话本身触发；
-        另外三个（`working` / `result` / `waiting`）原本描述的是 agent 在调工具、在等你确认——
-        本地没有 agent，所以把入口开放出来，由调用方自己点亮。桌宠因此重新是一盏**状态灯**。
+        **本机任务状态灯**：任何脚本、IDE 插件、CI、agent 或 dsh-pet-ng-bridge 都可以让桌宠显示
+        当前任务的状态。
 
         落地方式复用同一条链路：写入 `sections.workStatus`（与对话状态同一个叶子），
-        动画、气泡文案、优先级聚合、终态清理全部沿用，消费端零改动。
+        动画、气泡文案、优先级聚合、终态清理全部沿用。
 
         **语义**
 
-        - `state` 为 6 个档位之一 → 点亮；`null` → 清空（回到空闲）。
+        - `state` 为 8 个档位之一 → 点亮；`null` → 清空指定会话（不传 sessionId 时清空旧兼容会话）。
+        - `sessionId` 缺省/null → 兼容旧客户端，写入固定会话 `dsh-pet-ng-external`。
+        - `sessionName` 为展示名；缺省时用 sessionId 前 8 位兜底。
+        - 多会话按优先级聚合：`waiting > error > compacting > subagent > working > thinking >
+        result > success`；同优先级取最近更新者，state/sessionName/text 永远来自同一个会话。
         - `text` 覆盖该档位的气泡文案（不传则用配置 `workStatusTexts[档位]` 里随机一句）。
-        - `ttlSec` 到期自动清空（默认 900 秒）：脚本崩了也不会让宠物永远卡在「干活」里。
-          `0` = 不自动清。
-        - 状态是**全局**的（不区分宠物）；只有开了设置里「状态灯」开关的宠物会演。
+        - `ttlSec` 到期**只清对应 session**（默认 900 秒）：脚本崩了也不会让宠物永远卡在「干活」里。
+          `0` = 不自动清。心跳写入会重置该 session 的 TTL。
+        - 状态按会话存，但最终只展示一个当前会话；只有开了设置里「状态灯」开关的宠物会演。
 
-        **与对话的关系**：写入前会先清掉别处遗留的终态（`success`/`error`，它们只挂 60 秒），
-        否则上一轮对话的结果会按优先级压住你刚点亮的灯。进行中的档位（`thinking`/`working`/
-        `result`/`waiting`）不受影响，仍按优先级竞争。
+        **与对话的关系**：写入前会先清掉别处遗留的终态（`success`/`error`），否则上一轮对话的
+        结果会压住你刚点亮的灯。进行中的档位不受影响，仍按优先级竞争。
 
         **校验**（不通过返回 HTTP 400 + `error` 说明，不吞错）：
 
-        - `state` 必填，且必须是 6 个档位之一或 `null`；
+        - `state` 必填，且必须是 8 个档位之一或 `null`；
+        - `sessionId` 必须是字符串或 null，最长 256 个码点；
+        - `sessionName` 必须是字符串或 null，最长 80 个码点，超出按码点截断；
         - `text` 必须是字符串，超过 40 个码点按码点截断；
         - `ttlSec` 必须是 >= 0 的数字，上限 86400（一天）。
       requestBody:
@@ -413,14 +415,23 @@ paths:
               type: object
               required: [state]
               properties:
+                sessionId:
+                  type: [string, 'null']
+                  description: 会话 id；缺省/null = 旧客户端兼容会话。
+                  example: session-a
+                sessionName:
+                  type: [string, 'null']
+                  description: 会话显示名；缺省时用 sessionId 前 8 位。
+                  example: 前端会话
                 state:
                   type: [string, 'null']
-                  enum: [thinking, working, result, waiting, success, error, null]
+                  enum: [thinking, working, result, waiting, success, error, compacting, subagent, null]
                   description: |
-                    档位（与 `animations.events.workStatus` 索引一一对应）：
+                    档位（与 `animations.events.workStatus` 索引一一对应，新增档只追加到末尾）：
                     `thinking` 思考 / `working` 干活 / `result` 收尾 /
-                    `waiting` 等你确认 / `success` 成功 / `error` 出错；
-                    `null` = 清空回空闲。
+                    `waiting` 等你确认 / `success` 成功 / `error` 出错 /
+                    `compacting` 上下文压缩 / `subagent` 子代理运行；
+                    `null` = 清空指定会话。
                 text:
                   type: string
                   description: 气泡文案（覆盖档位文案）；空串等同不传。
@@ -430,14 +441,28 @@ paths:
                   minimum: 0
                   maximum: 86400
                   default: 900
-                  description: 自动清空时间（秒）；0 = 不自动清。
+                  description: 自动清空时间（秒）；只影响本次请求的 sessionId；0 = 不自动清。
             examples:
               working:
-                summary: 开始跑测试
+                summary: 开始跑测试（多会话）
                 value:
+                  sessionId: session-a
+                  sessionName: 前端会话
                   state: working
                   text: 跑测试
                   ttlSec: 600
+              compacting:
+                summary: 上下文压缩中
+                value:
+                  sessionId: session-b
+                  sessionName: 后端会话
+                  state: compacting
+                  ttlSec: 60
+              legacy:
+                summary: 旧客户端（不传 sessionId）
+                value:
+                  state: waiting
+                  text: 等你确认
               waiting:
                 summary: 等用户确认
                 value:
@@ -1300,10 +1325,25 @@ components:
             `null` = 空闲。
           oneOf:
             - type: string
-              enum: [thinking, working, result, waiting, success, error]
+              enum: [thinking, working, result, waiting, success, error, compacting, subagent]
             - type: 'null'
         task:
-          description: 当前任务详情（由 todo / write 工具提供），可为 `null`
+          description: 当前**展示会话**的任务详情（由 todo / write 工具提供），可为 `null`
+          oneOf:
+            - type: string
+            - type: 'null'
+        sessionId:
+          description: 当前展示会话 id（多会话聚合后的 best session）
+          oneOf:
+            - type: string
+            - type: 'null'
+        sessionName:
+          description: 当前展示会话显示名；与 task/state 来自同一会话
+          oneOf:
+            - type: string
+            - type: 'null'
+        kind:
+          description: 可选的来源分类（approval / tool-error / compaction / subagent / external）
           oneOf:
             - type: string
             - type: 'null'

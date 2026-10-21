@@ -229,28 +229,28 @@ Map<sessionId, {
 
 ### 3.5 DSH 事件映射
 
-| DSH 事件 | 目标状态 / 动作 |
-|---|---|
-| `turn/start` | `thinking` |
-| `tool/call`、普通工具 | `working`，记录工具名 |
-| `tool/call`、`name=ask_user_question` | `waiting` |
-| `approval/asked` | `waiting`，记录 `reason` / `toolName` |
-| `approval/decided` | 回到 `working` 或 `thinking` |
-| `tool/result` 正常 | `result` |
-| `tool/result` 且 `data.error` 或 `data.message.isError` | `error`，短时展示后恢复 |
-| `compaction/start` | `compacting` |
-| `compaction/summary` | 可更新文案“正在生成摘要” |
-| `compaction/end` | 恢复之前的 `priorState` |
-| `compaction/end` 有 `error` | `error` |
-| `subagent/catalog` | 登记 `childId`、`label`、`mode` |
-| `tool/call`、`name=subagent/subagent_fork` | 登记子代理；无更高状态时进入 `subagent` |
-| `agent/inbox/spliced` 的 finished 文本 | 移除对应 childId |
-| 子会话 `turn/end` / 子会话空闲 | 移除对应子代理 |
-| `turn/end completed` | `success`，短时 |
-| `turn/end error/max-tokens/timeout` | `error`，短时 |
-| `turn/end aborted` | 清空该 session 状态 |
-| `todo/write` | 更新该 session 的 `text` |
-| 长时间无事件 | 发 `{ sessionId, state: null }` |
+| DSH 事件                                                | 目标状态 / 动作                         |
+| ------------------------------------------------------- | --------------------------------------- |
+| `turn/start`                                            | `thinking`                              |
+| `tool/call`、普通工具                                   | `working`，记录工具名                   |
+| `tool/call`、`name=ask_user_question`                   | `waiting`                               |
+| `approval/asked`                                        | `waiting`，记录 `reason` / `toolName`   |
+| `approval/decided`                                      | 回到 `working` 或 `thinking`            |
+| `tool/result` 正常                                      | `result`                                |
+| `tool/result` 且 `data.error` 或 `data.message.isError` | `error`，短时展示后恢复                 |
+| `compaction/start`                                      | `compacting`                            |
+| `compaction/summary`                                    | 可更新文案“正在生成摘要”                |
+| `compaction/end`                                        | 恢复之前的 `priorState`                 |
+| `compaction/end` 有 `error`                             | `error`                                 |
+| `subagent/catalog`                                      | 登记 `childId`、`label`、`mode`         |
+| `tool/call`、`name=subagent/subagent_fork`              | 登记子代理；无更高状态时进入 `subagent` |
+| `agent/inbox/spliced` 的 finished 文本                  | 移除对应 childId                        |
+| 子会话 `turn/end` / 子会话空闲                          | 移除对应子代理                          |
+| `turn/end completed`                                    | `success`，短时                         |
+| `turn/end error/max-tokens/timeout`                     | `error`，短时                           |
+| `turn/end aborted`                                      | 清空该 session 状态                     |
+| `todo/write`                                            | 更新该 session 的 `text`                |
+| 长时间无事件                                            | 发 `{ sessionId, state: null }`         |
 
 说明：
 
@@ -295,7 +295,6 @@ DSH 的 `cordis` preset 是「创造模式」，它提供：
 
 禁止把“创造模式”当成绕过包结构、版本号、bundle patch 或 profile 加载规则的工具。
 
-
 ---
 
 ## 4. dsh-pet-ng 接收端改造
@@ -315,7 +314,7 @@ DSH 的 `cordis` preset 是「创造模式」，它提供：
 
 ```ts
 interface ExternalWorkStatusInput {
-  sessionId: string | null;  // null/缺省 = 兼容旧的全局状态灯
+  sessionId: string | null; // null/缺省 = 兼容旧的全局状态灯
   sessionName: string | null;
   state: HostWorkStatusState | null;
   text: string | null;
@@ -386,7 +385,7 @@ success      30
 当前 publisher 只有一个 `externalClearTimer`。要改为：
 
 ```ts
-Map<sessionId, ReturnType<typeof setTimeout>>
+Map<sessionId, ReturnType<typeof setTimeout>>;
 ```
 
 每个 session 的 TTL 独立计时，`dispose()` 时清理全部 timer。心跳会重置对应 session 的 TTL。
@@ -552,8 +551,8 @@ https://dshtui.com/pets/whale-girl-emoji/
 5. 在 `src/desktop/renderer.js` 注入：
    ```css
    @font-face {
-     font-family: "GNUUnifont";
-     src: url("<BASE>/font/unifont-18.0.01.otf") format("opentype");
+     font-family: 'GNUUnifont';
+     src: url('<BASE>/font/unifont-18.0.01.otf') format('opentype');
    }
    ```
 6. 将 `DEFAULT_FONT.family` 改为 `unifont`；
