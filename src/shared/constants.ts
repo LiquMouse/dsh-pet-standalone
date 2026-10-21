@@ -8,6 +8,8 @@ export const FEET_Y = 330;
 export const HIT_BOX = { x0: 200, y0: 50, x1: 440, y1: 335 };
 /** 拖拽判定阈值（px） */
 export const DRAG_THRESHOLD = 5;
+/** 长时间没有工作状态后进入睡眠的等待时间（ms）。任务开始会立即打断睡眠。 */
+export const IDLE_SLEEP_MS = 30_000;
 /** 移动距离缩放基准（px）：config.jsonc 的 moves.minDist/maxDist 是「基准宠物宽 462px」下的绝对像素，
  *  运行时乘以 实际size/基准 等比缩放 —— 任何缩放下，行进距离与人物自身大小成比例（小宠物挪小步、大宠物挪大步） */
 export const PET_REF_WIDTH = 462;

@@ -182,6 +182,13 @@ class PetSprite {
      *  @type {import('../shared/work-status').WorkStatusState | null} */
     this.prevWorkState = null;
     this.prevWorkTick = 0;
+    /** 长时间无任务 → 呼呼大睡；任务开始时先播被吵醒再恢复工作动画 */
+    this.sleeping = false;
+    this.waking = false;
+    /** 睡眠延迟定时器 @type {number | null} */
+    this.sleepTimer = null;
+    /** 被吵醒期间收到的最新工作动画（wake 播完后接着播） @type {{name:string, terminal:boolean, rotating:boolean}|null} */
+    this.pendingWorkAnim = null;
     // 对话弹窗（shared 组件）：当前挂载的 close() 句柄 + 开启标记
     // （chatOpen 是穿透守卫：弹窗是窗口内 DOM，期间整窗保持可交互，与 menuOpen 同语义——否则
     //   光标移到输入框（不在身体命中区）就会被 onMouseMove 翻回穿透，点击全被透传）
@@ -247,7 +254,7 @@ class PetSprite {
     this.inputRegionMutation.observe(document.body, { childList: true, subtree: true });
     this.hit.addEventListener('pointerdown', (e) => this.onPointerDown(e), { signal: ac.signal });
     this.hit.addEventListener('pointermove', (e) => this.onPointerMove(e), { signal: ac.signal });
-    this.hit.addEventListener('click', () => this.onClick(), { signal: ac.signal });
+    this.hit.addEventListener('click', (e) => this.onClick(e), { signal: ac.signal });
     this.hit.addEventListener('contextmenu', (e) => this.onContextMenu(e), { signal: ac.signal });
     window.addEventListener('pointerup', (e) => this.onPointerUp(e), { signal: ac.signal });
     window.addEventListener('pointercancel', (e) => this.onPointerUp(e), { signal: ac.signal });
@@ -514,6 +521,49 @@ class PetSprite {
     this.switchTo(name, true);
   }
 
+  cancelSleepTimer() {
+    if (this.sleepTimer !== null) {
+      window.clearTimeout(this.sleepTimer);
+      this.sleepTimer = null;
+    }
+  }
+
+  /** 无任务/无 DSH 时，等一段时间进入睡眠循环。任何工作状态或用户互动会重置。 */
+  armSleepTimer() {
+    this.cancelSleepTimer();
+    if (this.workState || this.sleeping || this.waking) return;
+    this.sleepTimer = window.setTimeout(() => {
+      this.sleepTimer = null;
+      this.enterSleep();
+    }, S.IDLE_SLEEP_MS);
+  }
+
+  enterSleep() {
+    if (this.workState || this.waking || this.dragState.active || this.menuOpen || this.chatOpen) return;
+    const slot = this.animations.events?.sleep?.[0];
+    if (slot === undefined) return;
+    this.cancelSleepTimer();
+    this.stopMove();
+    this.sleeping = true;
+    this.pendingWorkAnim = null;
+    window.__dshPetDebug.sleeping = true;
+    window.__dshPetDebug.waking = false;
+    const name = S.pickSlot(slot, this.anim);
+    console.log('[dsh-petNG] ' + new Date().toTimeString().slice(0, 8) + ' pet=' + this.pet.id + ' 进入睡眠: ' + name);
+    this.switchTo(name, false);
+  }
+
+  /**
+   * 工作状态动画的统一落点：终态/多候选播一遍，其余循环。
+   * @param {string} name
+   * @param {boolean} terminal
+   * @param {boolean} rotating
+   */
+  applyWorkStatusAnim(name, terminal, rotating) {
+    if (terminal || rotating) this.playOnce(name);
+    else this.switchTo(name, false);
+  }
+
   // 动画链（与浏览器 pickNext 语义一致，纯逻辑在 shared）
   playIdle() {
     this.stopMove();
@@ -549,6 +599,17 @@ class PetSprite {
   handleEnded() {
     if (this.dragState.active) return;
     const { animations } = { animations: this.animations };
+    // 被吵醒播完：接回睡眠期间收到的最新工作动画（终态也照播一次，随后由工作状态链收尾）。
+    if (this.waking && S.poolIncludes(animations.events?.wake ?? [], this.anim)) {
+      this.waking = false;
+      window.__dshPetDebug.waking = false;
+      const pending = this.pendingWorkAnim;
+      this.pendingWorkAnim = null;
+      if (pending) {
+        this.applyWorkStatusAnim(pending.name, pending.terminal, pending.rotating);
+        return;
+      }
+    }
     // 事件动画播完：回 idle（与 drag/clicks 同分支，不进随机链）；气泡由定时器自动消失，与动画解耦
     const isEvent = S.isEventAnim(animations.events, this.anim);
     if (isEvent) {
@@ -583,6 +644,11 @@ class PetSprite {
       this.facing = next; // 立即同步：翻转后的 pickNext 用新朝向过滤 noMirror
     }
     if (animations.drag.includes(this.anim) || animations.clicks.includes(this.anim)) {
+      // 睡眠中的点击/拖拽互动播完后回到睡眠，不切到随机任务动作。
+      if (this.sleeping) {
+        this.enterSleep();
+        return;
+      }
       // 互动动画播完：workStatus 非终态时恢复状态循环，否则回 idle（与浏览器同一语义）
       if (this.resumeWorkStatusAnim()) return;
       if (animations.idle.length) this.playOnce(S.pick(animations.idle, this.anim));
@@ -1036,11 +1102,14 @@ class PetSprite {
           yUp: e.screenY,
         };
       }
-      // 拖拽松手：workStatus 非终态时恢复状态循环，否则回 idle（与浏览器 handlePointerUp 一致）
+      // 拖拽松手：睡眠中先回睡眠；否则 workStatus 非终态时恢复状态循环，否则回 idle
       // 修复：旧实现 switchTo(idle,false)（loop=true，ended 永不触发）→ 随机链永远回不来，
       // 永远卡在同一段待机动画；改为 playOnce（once=true）播一遍 → ended → handleEnded → playIdle 随机链
-      if (!this.resumeWorkStatusAnim()) {
+      if (this.sleeping) {
+        this.enterSleep();
+      } else if (!this.resumeWorkStatusAnim()) {
         if (this.animations.idle.length) this.playOnce(S.pick(this.animations.idle, this.anim));
+        this.armSleepTimer();
       }
       // 释放位置 = 弹簧跟随后的实际包围盒左上角（this.pos 实时；不是指针目标——
       // 跟手滞后时落点跟随宠物实际位置，与浏览器 boxPx 同语义）
@@ -1231,7 +1300,8 @@ class PetSprite {
     if (this.tipOn) this.renderTip();
   }
 
-  onClick() {
+  /** @param {MouseEvent} [e] */
+  onClick(e) {
     const d = this.dragState;
     if (d.active || d.dragging || this.justDragged) return;
     // 积分判定已在 onPointerDown（按下即触发）完成：
@@ -1244,9 +1314,23 @@ class PetSprite {
     }
     this.stopThrow(); // 点击飞行中的宠物 = 收手停住（再播点击回应）
     this.stopMove();
-    if (!this.animations.clicks.length) return;
+    const clicks = this.animations.clicks;
+    if (!clicks.length) return;
+    let chosen = S.pick(clicks);
+    const tickle = '鲸娘-被挠痒痒';
+    const left = '鲸娘-戳左边';
+    const right = '鲸娘-戳右边';
+    if (clicks.includes(tickle) && Math.random() < 0.2) {
+      chosen = tickle;
+    } else if (clicks.includes(left) && clicks.includes(right) && e && Number.isFinite(e.clientX)) {
+      // 用点中的左右半边决定戳哪边；clientX 与 hitRect 都在窗口局部坐标系里。
+      const localX = e.clientX - this.margin.l;
+      const centerX = this.hitRect.x + this.hitRect.w / 2;
+      chosen = localX < centerX ? left : right;
+    }
+    if (!this.sleeping) this.armSleepTimer(); // 互动也算"还有活动"，重新计时
     this.pendingSquash = true; // 等新点击动画切到前台后 Q 弹（压新首帧，与浏览器一致）
-    this.playOnce(S.pick(this.animations.clicks));
+    this.playOnce(chosen);
   }
 
   // ---- 右键菜单（统一自绘组件：树+渲染都来自 shared-core 的同一份 menu 模块） ----

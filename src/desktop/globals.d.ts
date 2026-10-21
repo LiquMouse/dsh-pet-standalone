@@ -72,6 +72,10 @@ interface Window {
     tooltipOn?: boolean;
     /** 当前位置驱动源（冒烟/排障用：同一时刻只应有一个） */
     drive?: DriveKind;
+    /** 是否处于长时间无任务的睡眠循环 */
+    sleeping?: boolean;
+    /** 是否正在播放「被吵醒」，播完会接回任务动画 */
+    waking?: boolean;
   };
 }
 

@@ -21,10 +21,16 @@ PetSprite.prototype.onWorkTick = function onWorkTick(snapshot, tick) {
   if (tick === 0 || tick === this.prevWorkTick) return;
   this.prevWorkTick = tick;
   const state = snapshot && snapshot.state ? snapshot.state : null;
+  const wasSleeping = this.sleeping;
+  const alreadyWaking = this.waking;
   this.workState = state; // 当前工作状态：互动/事件动画播完恢复档位循环用（与浏览器 workStatusRef 同用途）
   const stateChanged = this.prevWorkState !== state;
   this.prevWorkState = state;
   if (!state) {
+    this.waking = false;
+    this.pendingWorkAnim = null;
+    window.__dshPetDebug.waking = false;
+    if (!this.sleeping) this.armSleepTimer();
     // 回空闲：把正在**循环播**的进行中档位动画改成"播完即停"（与已移出的浏览器侧 pet.ts 的空闲分支
     // 同一处修复）。进行中档位走 switchTo(name, false)（el.loop=true、el.onended=null），ended 永不
     // 触发；而这里不切动画（原设计"由常规动画链回待机"），链因此拿不到推进信号 —— 宠物会一直卡在
@@ -45,6 +51,7 @@ PetSprite.prototype.onWorkTick = function onWorkTick(snapshot, tick) {
     this.renderBubble();
     return;
   }
+  this.cancelSleepTimer();
   const pool = this.animations.events?.workStatus;
   if (!pool || pool.length === 0) {
     console.error('[dsh-petNG] 配置缺少 animations.events.workStatus，无法播放工作状态动画');
@@ -104,8 +111,26 @@ PetSprite.prototype.onWorkTick = function onWorkTick(snapshot, tick) {
   // 循环语义（与浏览器 setOnce 一致）：终态播一遍回 idle；非终态多候选档位播一遍 →
   // ended 由 sprite.handleEnded 轮换到下一候选（长时间状态不单段重复）；非终态单候选档位无限循环。
   const rotating = !terminal && Array.isArray(slot) && slot.length > 1;
-  if (terminal || rotating) this.playOnce(name);
-  else this.switchTo(name, false); // 进行中循环播（单动画/单候选档位）
+  if (wasSleeping || alreadyWaking) {
+    // 任务开始打断睡眠：先播「被吵醒」，wake 播完由 sprite.handleEnded 接回这里缓存的工作动画。
+    this.sleeping = false;
+    this.waking = true;
+    this.pendingWorkAnim = { name, terminal, rotating };
+    window.__dshPetDebug.sleeping = false;
+    window.__dshPetDebug.waking = true;
+    if (wasSleeping) {
+      const wakeSlot = this.animations.events?.wake?.[0];
+      if (wakeSlot !== undefined) {
+        this.playOnce(S.pickSlot(wakeSlot, this.anim));
+      } else {
+        this.waking = false;
+        this.pendingWorkAnim = null;
+        this.applyWorkStatusAnim(name, terminal, rotating);
+      }
+    }
+    return;
+  }
+  this.applyWorkStatusAnim(name, terminal, rotating);
 };
 
 // ---- 余额事件（自动轮询按 balanceEnabled 门控，手动请求无条件；档位与气泡内容来自 shared） ----
@@ -355,6 +380,9 @@ function pollStateNow() {
 function startLoops() {
   if (loopsStarted) return;
   loopsStarted = true;
+
+  // 启动即开始空闲计时：DSH 没运行 / 长时间没有任务时进入睡眠循环。
+  for (const sprite of sprites) sprite.armSleepTimer();
 
   // 统一轮询：1s 一拍（余额数据由 host 定时器刷新后写进 S，这里只读）
   const stateLoop = async () => {
