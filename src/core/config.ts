@@ -83,6 +83,7 @@ export const ID_FORBIDDEN = /[\\/:\x00-\x1f]/;
  *   - `physics`：拖拽抛掷手感；`petCollision` 更是**跨宠物**行为（相撞按动量守恒弹开），
  *     按种类分在语义上站不住：两只不同种类的宠物相撞时用谁的系数？
  *   - `confineToScreen`：多屏是用户环境 / 使用习惯，不是宠物属性
+ *   - `sleepAfterSec`：多久没任务进入睡眠是用户节奏偏好，不是某个种类的属性
  *   - `font`：字体种类 / 字号 / 是否随宠物缩放是**看的人**的偏好，不是某个种类的属性——
  *     同一套字体偏好用在所有宠物（含 pet pack）才符合预期
  *
@@ -94,6 +95,7 @@ const GLOBAL_DEFAULT_KEYS = [
   'physics',
   'font',
   'confineToScreen',
+  'sleepAfterSec',
   'whisperImageEnabled',
   'chatImageEnabled',
   'chatImageLimit',
@@ -401,6 +403,10 @@ function topFieldValid(key: string, value: unknown): boolean {
       return typeof value === 'boolean';
     case 'confineToScreen':
       return typeof value === 'boolean';
+    case 'sleepAfterSec': {
+      const n = Number(value);
+      return Number.isFinite(n) && n >= 0 && n <= 86400;
+    }
     case 'animations':
       return animationsValid(value);
     case 'animationWeights':
@@ -718,6 +724,8 @@ export function saveUserConfig(
   if (cie !== undefined && typeof cie !== 'boolean') return null;
   const cts = o.confineToScreen;
   if (cts !== undefined && typeof cts !== 'boolean') return null;
+  const sas = o.sleepAfterSec;
+  if (sas !== undefined && !topFieldValid('sleepAfterSec', sas)) return null;
   // physics（拖拽抛掷手感，设置页「物理」区可图形化编辑）：整段校验——physicsValid 与读取侧
   // 是同一份规则（gravity/groundFriction ≥ 0、restitution ∈ [0,1]、throwPower > 0、两个布尔）。
   // 传了就按白名单写入；没传则走下面的透传保留（用户手改的值原样不动）。
@@ -754,6 +762,7 @@ export function saveUserConfig(
   if (wie !== undefined) outConfig.whisperImageEnabled = wie;
   if (cie !== undefined) outConfig.chatImageEnabled = cie;
   if (cts !== undefined) outConfig.confineToScreen = cts;
+  if (sas !== undefined) outConfig.sleepAfterSec = Number(sas);
   if (ph !== undefined) outConfig.physics = ph;
   if (fo !== undefined) outConfig.font = fo;
   if (wm !== undefined) outConfig.whisperModel = cleanModel(wm as Record<string, unknown>);
@@ -769,6 +778,7 @@ export function saveUserConfig(
   if (wie !== undefined) bodyOwned.add('whisperImageEnabled');
   if (cie !== undefined) bodyOwned.add('chatImageEnabled');
   if (cts !== undefined) bodyOwned.add('confineToScreen');
+  if (sas !== undefined) bodyOwned.add('sleepAfterSec');
   if (ph !== undefined) bodyOwned.add('physics');
   if (fo !== undefined) bodyOwned.add('font');
   if (wm !== undefined) bodyOwned.add('whisperModel');

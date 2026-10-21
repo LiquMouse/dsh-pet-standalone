@@ -171,6 +171,7 @@ const WINDOW_MARGIN_RATIO = 0.5;
  * @property {import('../shared/types').Pet[]} pets 拍平后的宠物实例（已按 display 过滤前的全量）
  * @property {import('../shared/types').PhysicsParams} physics 拖拽抛掷物理参数
  * @property {boolean} confineToScreen 抛掷是否锁定在当前屏幕
+ * @property {number} [sleepAfterSec] 超时睡觉秒数（0 = 不自动睡）
  * @property {import('../shared/types').FontConfig} font 全局字体（族/字号/是否加粗）
  * @property {import('../shared/types').Animations | undefined} animations 主条目的动画池（宠物自带池时的缺省）
  * @property {import('../shared/types').Weights | undefined} animationWeights 主条目的动画权重（同上）

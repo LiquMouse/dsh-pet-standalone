@@ -6,7 +6,7 @@
 //     workStatusEnabled / fixedEnabled / display / position
 //   · 全局默认（本文件是默认值；用户在 main-config.jsonc 里写一次就对**所有宠物**生效，
 //     含 pet/<名>-config.json 定义的种类；种类文件自己写了则覆盖自己那份）：
-//     physics / font / confineToScreen / whisperImageEnabled / chatImageEnabled /
+//     physics / font / confineToScreen / sleepAfterSec / whisperImageEnabled / chatImageEnabled /
 //     chatMemoryRounds / whisperModel / chatModel / eventsRefreshSec
 //   · 条目级（每个条目一份：main 一份、每个种类各一份；种类文件顶层可覆盖）：
 //     whisperPrompt / memes / workStatusTexts / animations / animationWeights
@@ -94,6 +94,11 @@
   // 全局默认：用户层写一次对**所有宠物**生效（含种类）；种类文件 pet/<名>-config.json 顶层写了则用自己那份。
   // 只影响抛掷落点（屏缝当墙），不改手感参数。改动后右键「重载配置」或重启生效。
   "confineToScreen": false,
+  // ===================== 超时睡觉（全局默认，所有宠物共用；种类文件顶层可覆盖） =====================
+  // DSH 没运行，或长时间没有工作任务时，桌宠会在等待这么多秒后进入「呼呼大睡」。
+  // 任务开始瞬间如果正在睡，会先播「被吵醒」再切回任务动画。0 = 不自动睡觉；上限 86400 秒（一天）。
+  // 设置页「行为」区有数字输入框，改这里或那里等价。
+  "sleepAfterSec": 30,
   // ===================== 工作状态联动文案（条目级，与 animations/physics 同级；种类文件 pet/<名>-config.json 顶层可覆盖） =====================
   // 状态灯气泡文本（pets[].workStatusEnabled 开启时展示；仅在 events.workStatus 动画触发时弹）。
   // 结构 = 二维数组，外层索引即档位（与 events.workStatus 动画索引一一对应，勿在中间插入新档）：

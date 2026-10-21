@@ -76,6 +76,8 @@ interface Window {
     sleeping?: boolean;
     /** 是否正在播放「被吵醒」，播完会接回任务动画 */
     waking?: boolean;
+    /** 当前生效的超时睡觉时长（ms；0 = 不自动睡） */
+    sleepAfterMs?: number;
   };
 }
 

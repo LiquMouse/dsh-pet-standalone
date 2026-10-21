@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 
 import { DEFAULT_FONT, FONT_PRESETS, FONT_SIZE_MAX, FONT_SIZE_MIN } from '../shared/fonts';
+import { DEFAULT_IDLE_SLEEP_SEC } from '../shared/constants';
 import { DEFAULT_PHYSICS } from '../shared/physics';
 import type { Corner, FontFamilyId, PhysicsParams, Pet, PetDisplay } from '../shared/types';
 
@@ -39,6 +40,7 @@ interface MainConfig {
   whisperImageEnabled?: boolean;
   chatImageEnabled?: boolean;
   confineToScreen?: boolean;
+  sleepAfterSec?: number;
   chatMemoryRounds?: number;
   chatImageLimit?: number;
 }
@@ -71,6 +73,7 @@ interface SaveBody {
   whisperImageEnabled: boolean;
   chatImageEnabled: boolean;
   confineToScreen: boolean;
+  sleepAfterSec: number;
   chatMemoryRounds: number;
   chatImageLimit: number;
   /** 恒为空：模型统一由「本地服务」决定（见文件头） */
@@ -154,6 +157,7 @@ export function PetPanel(): ReactElement {
     whisperImageEnabled: false,
     chatImageEnabled: false,
     confineToScreen: true,
+    sleepAfterSec: DEFAULT_IDLE_SLEEP_SEC,
     chatMemoryRounds: 5,
     chatImageLimit: 0,
   });
@@ -216,6 +220,7 @@ export function PetPanel(): ReactElement {
       whisperImageEnabled: main?.whisperImageEnabled === true,
       chatImageEnabled: main?.chatImageEnabled === true,
       confineToScreen: main?.confineToScreen !== false,
+      sleepAfterSec: Number.isFinite(main?.sleepAfterSec) ? Number(main?.sleepAfterSec) : DEFAULT_IDLE_SLEEP_SEC,
       chatMemoryRounds: Number.isFinite(main?.chatMemoryRounds) ? Number(main?.chatMemoryRounds) : 5,
       chatImageLimit: Number.isFinite(main?.chatImageLimit) ? Number(main?.chatImageLimit) : 0,
     });
@@ -266,6 +271,7 @@ export function PetPanel(): ReactElement {
         whisperImageEnabled: globals.whisperImageEnabled,
         chatImageEnabled: globals.chatImageEnabled,
         confineToScreen: globals.confineToScreen,
+        sleepAfterSec: globals.sleepAfterSec,
         chatMemoryRounds: globals.chatMemoryRounds,
         chatImageLimit: globals.chatImageLimit,
         whisperModel: { provider: '', model: '' },
@@ -536,6 +542,20 @@ export function PetPanel(): ReactElement {
             </label>
           </div>
         </div>
+        <div className="row">
+          <label>超时睡觉</label>
+          <div className="inline">
+            <input
+              type="number"
+              min={0}
+              max={86400}
+              value={globals.sleepAfterSec}
+              onChange={(event) => setGlobals({ ...globals, sleepAfterSec: Number(event.target.value) })}
+            />
+            <span className="unit">秒（0 = 不自动睡觉）</span>
+          </div>
+        </div>
+        <p className="hint">DSH 没运行或长时间没有任务时进入「呼呼大睡」；任务开始会先被吵醒。</p>
         <div className="row">
           <label>拖拽</label>
           <label className="chk">

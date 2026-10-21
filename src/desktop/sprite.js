@@ -76,6 +76,10 @@ class PetSprite {
     // 抛掷锁定在当前屏幕（根字段；拍平已吹入实例，兜底回主条目/默认）：
     // true = 甩出去只在松手时所在那块屏内弹（屏缝当墙），false = 照常跨屏飞行
     this.confineToScreen = pet.confineToScreen === true || cfg.confineToScreen === true;
+    // 超时睡觉：优先用条目/全局配置，缺失时用共享默认 30 秒；0 = 不自动睡。
+    const sleepAfterSec = Number(pet.sleepAfterSec ?? cfg.sleepAfterSec);
+    this.sleepAfterMs = Number.isFinite(sleepAfterSec) ? Math.max(0, sleepAfterSec) * 1000 : S.IDLE_SLEEP_MS;
+    window.__dshPetDebug.sleepAfterMs = this.sleepAfterMs;
     // 素材根按 assetRoot（文件宠物 = 配置文件前缀，多实例共享同一素材目录）或宠物 id 回落
     this.assetRoot = pet.assetRoot || pet.id;
     this.assetBase = BASE + '/thumb/' + encodeURIComponent(this.assetRoot) + '/';
@@ -572,11 +576,11 @@ class PetSprite {
   /** 无任务/无 DSH 时，等一段时间进入睡眠循环。任何工作状态或用户互动会重置。 */
   armSleepTimer() {
     this.cancelSleepTimer();
-    if (this.workState || this.sleeping || this.waking) return;
+    if (this.sleepAfterMs <= 0 || this.workState || this.sleeping || this.waking) return;
     this.sleepTimer = window.setTimeout(() => {
       this.sleepTimer = null;
       this.enterSleep();
-    }, S.IDLE_SLEEP_MS);
+    }, this.sleepAfterMs);
   }
 
   enterSleep() {

@@ -36,6 +36,7 @@ export function flattenConfigPets(merged: Record<string, Record<string, unknown>
         physics: conf.physics as PhysicsParams | undefined,
         font: conf.font as FontConfig | undefined,
         confineToScreen: conf.confineToScreen as boolean | undefined,
+        sleepAfterSec: conf.sleepAfterSec as number | undefined,
         workStatusTexts: conf.workStatusTexts as string[][] | undefined,
         whisperModel: conf.whisperModel as ModelSelection | undefined,
         chatModel: conf.chatModel as ModelSelection | undefined,

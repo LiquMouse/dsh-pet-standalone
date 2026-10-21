@@ -75,7 +75,7 @@ export interface Animations {
  *  - animations / animationWeights / eventsRefreshSec / physics / font / confineToScreen / whisperModel / chatModel：所属条目的条目级字段，由配置合并
  *    （host readAllConfig / 客户端 flattenConfigPets）在拍平时吹进每只实例——多实例共享。
  *    其中 physics / font / confineToScreen / whisperImageEnabled / chatImageEnabled / chatImageLimit /
- *    chatMemoryRounds / whisperModel / chatModel / eventsRefreshSec 是**全局默认**：文件宠物条目的合并基座取**用户层**
+ *    chatMemoryRounds / whisperModel / chatModel / eventsRefreshSec / sleepAfterSec 是**全局默认**：文件宠物条目的合并基座取**用户层**
  *    （main-config.jsonc），即"设置页改一次，所有宠物（含 pet pack）都生效"；种类文件仍可在自己
  *    顶层覆盖（见 host/config.ts 的 GLOBAL_DEFAULT_KEYS）。其余条目级字段（animations /
  *    whisperPrompt / memes / workStatusTexts …）的基座是**内置默认**，与用户层无关；
@@ -121,6 +121,8 @@ export interface Pet {
   physics?: PhysicsParams;
   /** 全局默认：拖拽抛掷是否锁定在当前屏幕（归属规则同 physics） */
   confineToScreen?: boolean;
+  /** 全局默认：长时间没有任务后进入睡眠的等待秒数；0 = 不自动睡眠。 */
+  sleepAfterSec?: number;
   /** 条目级：工作状态气泡文案（二维数组，外层索引 = workStatus 档位 0..7，内层每档可多句随机抽；
    *  host 合并已填默认，拍平时吹入；整字段缺失 = 不弹工作状态文本，只播动画） */
   workStatusTexts?: string[][];

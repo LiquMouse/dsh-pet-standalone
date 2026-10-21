@@ -67,6 +67,7 @@ const BASE = {
   },
   whisperPrompt: '你是桌面宠物',
   chatMemoryRounds: 4,
+  sleepAfterSec: 30,
   eventsRefreshSec: { balance: 1800, whisper: 300 },
   workStatusTexts: [['在干活']],
 };
@@ -544,6 +545,44 @@ describe('saveUserConfig —— 碎碎念 / 对话模型（白名单 + 透传保
   });
 });
 
+describe('saveUserConfig —— 超时睡觉时间 sleepAfterSec（白名单 + 透传保留）', () => {
+  test('随请求体写入（设置页「行为」区的数字输入框）', () => {
+    const out = saveOnce({ pets: PETS, sleepAfterSec: 45 });
+    assert.equal(out?.sleepAfterSec, 45, 'sleepAfterSec 必须在 saveUserConfig 的白名单里');
+  });
+
+  test('0 是合法值（= 不自动睡觉），照常落盘', () => {
+    assert.equal(saveOnce({ pets: PETS, sleepAfterSec: 0 })?.sleepAfterSec, 0);
+  });
+
+  test('落盘时归一化成数字（"45" → 45，与读取侧 topFieldValid 同一口径）', () => {
+    assert.equal(saveOnce({ pets: PETS, sleepAfterSec: '45' })?.sleepAfterSec, 45);
+  });
+
+  test('未传时透传磁盘旧值；磁盘上也没有则不凭空造字段', () => {
+    const kept = saveOnce({ pets: PETS }, { pets: PETS, sleepAfterSec: 60 });
+    assert.equal(kept?.sleepAfterSec, 60, '未传时必须原样保留磁盘上的手改值');
+    assert.equal('sleepAfterSec' in (saveOnce({ pets: PETS }) ?? {}), false, '磁盘上也没有时不得凭空写入');
+  });
+
+  test('请求体覆盖磁盘旧值', () => {
+    const out = saveOnce({ pets: PETS, sleepAfterSec: 45 }, { pets: PETS, sleepAfterSec: 60 });
+    assert.equal(out?.sleepAfterSec, 45, '请求体优先，不被 existing 反向覆盖');
+  });
+
+  test('非法值 → 整体拒绝（负数 / 非数字 / 超过一天 / Infinity）', () => {
+    for (const [name, value] of [
+      ['负数', -1],
+      ['非数字字符串', 'soon'],
+      ['对象', { seconds: 5 }],
+      ['超过一天', 86401],
+      ['Infinity', Infinity],
+    ] as Array<[string, unknown]>) {
+      assert.equal(saveOnce({ pets: PETS, sleepAfterSec: value }), null, `${name} 必须被拒绝`);
+    }
+  });
+});
+
 describe('saveUserConfig —— 对话历史条数 chatMemoryRounds（白名单 + 透传保留）', () => {
   test('随请求体写入（设置页「AI 模型与对话上下文」的数字输入框）', () => {
     const out = saveOnce({ pets: PETS, chatMemoryRounds: 9 });
@@ -770,7 +809,7 @@ describe('syncUserConfigFromDefault —— 同步（内置默认原文写入用�
 /**
  * 文件宠物条目的基座 —— 「全局默认 + 种类可覆盖」。
  *
- * 判据：GLOBAL_DEFAULT_KEYS 那 9 个（physics / confineToScreen / 两个配图开关 / chatImageLimit /
+ * 判据：GLOBAL_DEFAULT_KEYS 那些（physics / confineToScreen / sleepAfterSec / 两个配图开关 / chatImageLimit /
  * chatMemoryRounds / whisperModel / chatModel / eventsRefreshSec）是**用户级「成本 / 偏好 /
  * 环境 / 节奏」参数**，用户层写了就对**所有条目**生效（含 pet pack）；种类文件自己写了就覆盖
  * 自己那份。其余顶层字段（人设 / 表情包 / 动画池 / 文案）的基座仍是**内置默认**——
@@ -829,11 +868,12 @@ describe('文件宠物条目 —— 全局默认（用户层作基座）+ 种类
     }
   }
 
-  test('用户层写了这 9 个字段 → 种类条目逐个继承（不再只吃内置默认）', () => {
+  test('用户层写了这些全局字段 → 种类条目逐个继承（不再只吃内置默认）', () => {
     const out = merged({
       overlay: {
         physics: { ...(BASE_FULL.physics as Record<string, unknown>), petCollision: true, gravity: 999 },
         confineToScreen: true,
+        sleepAfterSec: 45,
         whisperImageEnabled: false,
         chatImageEnabled: false,
         chatImageLimit: 4,
@@ -848,6 +888,7 @@ describe('文件宠物条目 —— 全局默认（用户层作基座）+ 种类
     assert.equal(rec(pig.physics).petCollision, true, 'physics 应继承用户层');
     assert.equal(rec(pig.physics).gravity, 999);
     assert.equal(pig.confineToScreen, true);
+    assert.equal(pig.sleepAfterSec, 45, 'sleepAfterSec 应继承用户层');
     assert.equal(pig.whisperImageEnabled, false);
     assert.equal(pig.chatImageEnabled, false);
     assert.equal(pig.chatImageLimit, 4, 'chatImageLimit 应继承用户层');
