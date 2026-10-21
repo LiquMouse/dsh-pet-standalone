@@ -155,6 +155,9 @@ dsh-pet-ng 的 `WorkStatusStore` 决定。这样多个 dsh-tui 进程同时运�
 | `todo/write`                                     | 更新该 session 的当前任务文案，不切档位                            |
 | 长时间无事件                                     | 发 `{sessionId, state: null}`；`waiting` 的空闲阈值更长            |
 
+插件还监听 `agent/status` / `agent/disposed` 作为生命周期兜底：即使 `turn/end` 因插件重载或事件顺序
+漏掉，agent 进入 idle 后也不会让宠物永久停在「干活」。
+
 普通事件（`tool/result`、`todo/write`、`assistant/message` 等）按 session 在 75ms 窗口内合并；
 审批、工具错误、压缩边界、子代理目录和回合结束会立即发送。token 级增量不会发请求。
 
@@ -168,8 +171,8 @@ npm run check
 
 测试不要求 dsh-pet-ng 真的启动：
 
-- 状态机单测覆盖审批、两种工具错误形状、压缩、子代理进入/退出、多会话交错、dispose、
-  高频事件合并；
+- 状态机单测覆盖审批、两种工具错误形状、压缩、子代理进入/退出、agent idle/disposed 兜底、
+  多会话交错、dispose、高频事件合并；
 - 集成测试启动本机 mock HTTP 服务，断言请求路径、JSON 载荷和动态端口配置；
 - 离线测试确认服务不可用时 `flushNow()` 快速返回、只安排退避重试。
 

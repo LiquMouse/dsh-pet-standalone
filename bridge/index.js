@@ -32,6 +32,7 @@ export const DEFAULT_TTL_SEC = 75;
 export const DEFAULT_HEARTBEAT_MS = 25_000;
 export const DEFAULT_FLUSH_DELAY_MS = 75;
 export const DEFAULT_TERMINAL_MS = 4_000;
+export const DEFAULT_AGENT_IDLE_GRACE_MS = 1_500;
 export const DEFAULT_IDLE_ACTIVE_MS = 5 * 60_000;
 export const DEFAULT_IDLE_WAITING_MS = 30 * 60_000;
 export const DEFAULT_RETRY_BASE_MS = 1_000;
@@ -102,6 +103,13 @@ export function isSubagentSession(session) {
   const header = session.header;
   if (header?.origin === 'subagent') return true;
   return typeof header?.delegationDepth === 'number' && header.delegationDepth > 0;
+}
+
+/** 从 `agent/status` / `agent/disposed` 载荷里取会话 id。 */
+export function agentSessionIdOf(payload) {
+  const agent = payload?.agent;
+  const session = agent?.session;
+  return String(session?.header?.id ?? session?.id ?? agent?.sessionId ?? payload?.sessionId ?? 'unknown');
 }
 
 /** 事件序号：没有 seq 的宿主事件用 0。 */
@@ -399,6 +407,7 @@ export function createBridge(options = {}) {
   const flushDelayMs = Math.max(0, Number(options.flushDelayMs ?? DEFAULT_FLUSH_DELAY_MS));
   const heartbeatMs = Math.max(0, Number(options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS));
   const terminalMs = Math.max(0, Number(options.terminalMs ?? DEFAULT_TERMINAL_MS));
+  const agentIdleGraceMs = Math.max(0, Number(options.agentIdleGraceMs ?? DEFAULT_AGENT_IDLE_GRACE_MS));
   const idleActiveMs = Math.max(1_000, Number(options.idleActiveMs ?? DEFAULT_IDLE_ACTIVE_MS));
   const idleWaitingMs = Math.max(idleActiveMs, Number(options.idleWaitingMs ?? DEFAULT_IDLE_WAITING_MS));
   const retryBaseMs = Math.max(100, Number(options.retryBaseMs ?? DEFAULT_RETRY_BASE_MS));
@@ -408,6 +417,7 @@ export function createBridge(options = {}) {
   const titles = new Map();
   const childParents = new Map();
   const terminalTimers = new Map();
+  const idleTimers = new Map();
   const queue = new Map();
   const urgent = new Set();
 
@@ -563,6 +573,39 @@ export function createBridge(options = {}) {
     return setState(entry, state, options);
   }
 
+  function cancelIdleClear(entry) {
+    const timer = idleTimers.get(entry.sessionId);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      idleTimers.delete(entry.sessionId);
+    }
+    entry.idleToken += 1;
+  }
+
+  /**
+   * DSH 的 `agent/status=idle` 是比“等某个 turn/end 事件”更可靠的兜底：
+   * 如果 turn/end 丢了（插件重载、事件顺序、异常），旧的 working/result 条目会继续被心跳
+   * 刷新 TTL，宠物于是一直显示“正在处理”。这里在 agent 空闲后给一小段收尾动画窗口，
+   * 然后清掉 session；新的 session/event 会取消这个定时器。
+   */
+  function scheduleIdleClear(entry) {
+    cancelIdleClear(entry);
+    if (disposed || !sessions.has(entry.sessionId)) return;
+    if (entry.state === null || TERMINAL_STATES.has(entry.state)) return;
+    if (entry.state === 'waiting' || entry.state === 'compacting' || entry.activeSubagents.size > 0) return;
+    const token = entry.idleToken;
+    const timer = setTimeout(() => {
+      idleTimers.delete(entry.sessionId);
+      if (disposed || sessions.get(entry.sessionId) !== entry) return;
+      if (entry.idleToken !== token || entry.agentRunning) return;
+      if (entry.state === 'waiting' || entry.state === 'compacting' || entry.activeSubagents.size > 0) return;
+      if (entry.terminalUntil !== 0) return;
+      clearSession(entry.sessionId, true);
+    }, agentIdleGraceMs);
+    timer.unref?.();
+    idleTimers.set(entry.sessionId, timer);
+  }
+
   function entryFor(sessionId, session) {
     let entry = sessions.get(sessionId);
     const title = titles.get(sessionId) ?? sessionTitleOf(session);
@@ -584,6 +627,8 @@ export function createBridge(options = {}) {
         priorState: null,
         approval: null,
         lastToolName: null,
+        agentRunning: true,
+        idleToken: 0,
       };
       sessions.set(sessionId, entry);
     } else if (title && entry.sessionName !== title) {
@@ -656,6 +701,7 @@ export function createBridge(options = {}) {
   function clearSession(sessionId, immediate = true) {
     const entry = sessions.get(sessionId);
     if (!entry) return false;
+    cancelIdleClear(entry);
     clearTerminalTimer(entry);
     sessions.delete(sessionId);
     titles.delete(sessionId);
@@ -786,6 +832,24 @@ export function createBridge(options = {}) {
     const type = String(event?.type ?? '');
     entry.seq = eventSeqOf(event);
     entry.lastEventAt = now();
+
+    const activeEvent =
+      type === 'turn/start' ||
+      type === 'tool/call' ||
+      type === 'tool/result' ||
+      type === 'approval/asked' ||
+      type === 'approval/decided' ||
+      type === 'compaction/start' ||
+      type === 'compaction/summary' ||
+      type === 'compaction/end' ||
+      type === 'subagent/catalog' ||
+      type === 'agent/inbox/spliced' ||
+      type === 'todo/write';
+    if (activeEvent) {
+      entry.agentRunning = true;
+      cancelIdleClear(entry);
+    }
+    if (type === 'turn/end' || type === 'session/disposed') entry.agentRunning = false;
 
     switch (type) {
       case 'turn/start': {
@@ -993,6 +1057,29 @@ export function createBridge(options = {}) {
     showTerminal(entry, 'error', entry.priorState, message, true);
   }
 
+  /** agent 生命周期是 turn/end 之外的兜底：idle → 收尾后清状态；running → 取消空闲清理。 */
+  function handleAgentStatus(payload) {
+    if (disposed) return;
+    const sessionId = agentSessionIdOf(payload);
+    const entry = sessions.get(sessionId);
+    if (!entry) return;
+    const status = String(payload?.status ?? '');
+    entry.lastEventAt = now();
+    if (status === 'running') {
+      entry.agentRunning = true;
+      cancelIdleClear(entry);
+      return;
+    }
+    entry.agentRunning = false;
+    scheduleIdleClear(entry);
+  }
+
+  function handleAgentDisposed(payload) {
+    if (disposed) return;
+    const sessionId = agentSessionIdOf(payload);
+    if (sessionId !== 'unknown') clearSession(sessionId, true);
+  }
+
   function idleThreshold(entry) {
     if (entry.state === 'waiting' || entry.approval) return idleWaitingMs;
     return idleActiveMs;
@@ -1003,6 +1090,16 @@ export function createBridge(options = {}) {
     const current = now();
     for (const entry of [...sessions.values()]) {
       if (!entry.state) continue;
+      if (
+        entry.agentRunning === false &&
+        entry.terminalUntil === 0 &&
+        entry.state !== 'waiting' &&
+        entry.state !== 'compacting' &&
+        entry.activeSubagents.size === 0
+      ) {
+        clearSession(entry.sessionId, true);
+        continue;
+      }
       if (current - entry.lastEventAt > idleThreshold(entry) && entry.terminalUntil === 0) {
         clearSession(entry.sessionId, true);
         continue;
@@ -1027,6 +1124,8 @@ export function createBridge(options = {}) {
     retryTimer = null;
     for (const timer of terminalTimers.values()) clearTimeout(timer);
     terminalTimers.clear();
+    for (const timer of idleTimers.values()) clearTimeout(timer);
+    idleTimers.clear();
 
     const entries = [...sessions.values()];
     sessions.clear();
@@ -1057,6 +1156,7 @@ export function createBridge(options = {}) {
       text: entry.text,
       lastEventAt: entry.lastEventAt,
       terminalUntil: entry.terminalUntil,
+      agentRunning: entry.agentRunning,
       compacting: entry.compacting,
       priorState: entry.priorState,
       subagents: [...entry.activeSubagents.entries()].map(([childId, info]) => ({ childId, ...info })),
@@ -1066,6 +1166,8 @@ export function createBridge(options = {}) {
   return {
     handleSessionEvent,
     handleAgentError,
+    handleAgentStatus,
+    handleAgentDisposed,
     flushNow,
     heartbeatNow,
     dispose,
@@ -1088,6 +1190,8 @@ export function apply(ctx) {
 
   if (typeof ctx?.on === 'function') {
     disposers.push(ctx.on('session/event', (session, event) => bridge.handleSessionEvent(session, event)));
+    disposers.push(ctx.on('agent/status', (payload) => bridge.handleAgentStatus(payload)));
+    disposers.push(ctx.on('agent/disposed', (payload) => bridge.handleAgentDisposed(payload)));
     disposers.push(ctx.on('agent/error', (payload) => bridge.handleAgentError(payload)));
   }
 

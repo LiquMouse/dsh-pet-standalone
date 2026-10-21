@@ -234,6 +234,51 @@ test('dispose 清空全部会话并停止接收事件', async () => {
   assert.equal(posts.length, before);
 });
 
+test('agent/status=idle 会清掉遗漏 turn/end 的 working 状态', async () => {
+  const { bridge, posts } = createMemoryBridge({ agentIdleGraceMs: 10 });
+  const session = rootSession('idle-session', '空闲会话');
+
+  bridge.handleSessionEvent(session, event('turn/start'));
+  bridge.handleSessionEvent(session, event('tool/call', { name: 'bash', callId: 'call-idle' }));
+  await bridge.flushNow();
+  assert.equal(latestFor(posts, 'idle-session').state, 'working');
+
+  bridge.handleAgentStatus({ agent: { session: { header: { id: 'idle-session' } } }, status: 'idle' });
+  await delay(40);
+  await bridge.flushNow();
+
+  assert.equal(latestFor(posts, 'idle-session').state, null);
+  assert.deepEqual(bridge.snapshot(), []);
+  await bridge.dispose();
+});
+
+test('agent idle 不会误清等待审批/压缩中的状态', async () => {
+  const { bridge, posts } = createMemoryBridge({ agentIdleGraceMs: 10 });
+  const session = rootSession('waiting-session', '等待会话');
+
+  bridge.handleSessionEvent(session, event('turn/start'));
+  bridge.handleSessionEvent(session, event('approval/asked', { id: 'ap', toolName: 'pwsh', reason: '等确认' }));
+  bridge.handleAgentStatus({ agent: { session: { header: { id: 'waiting-session' } } }, status: 'idle' });
+  await delay(40);
+  await bridge.flushNow();
+
+  assert.equal(latestFor(posts, 'waiting-session').state, 'waiting');
+  await bridge.dispose();
+});
+
+test('agent/disposed 立即清空对应会话', async () => {
+  const { bridge, posts } = createMemoryBridge();
+  const session = rootSession('disposed-session', '销毁会话');
+  bridge.handleSessionEvent(session, event('turn/start'));
+  await bridge.flushNow();
+
+  bridge.handleAgentDisposed({ agent: { session: { header: { id: 'disposed-session' } } } });
+  await bridge.flushNow();
+  assert.equal(latestFor(posts, 'disposed-session').state, null);
+  assert.deepEqual(bridge.snapshot(), []);
+  await bridge.dispose();
+});
+
 test('目标 HTTP 服务不可用时只退避重试，不阻塞事件回调', async () => {
   const bridge = createBridge({
     baseUrl: 'http://127.0.0.1:65534',
