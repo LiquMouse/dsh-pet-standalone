@@ -120,6 +120,13 @@ try {
   });
   check('LLM 流式适配（测试连通）', tested.body?.ok === true, tested.body);
 
+  const postStatus = (body) =>
+    json(`${APP}/dsh-pet-ng-7340/work-status`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
   // 4) 碎碎念
   const whisper = await json(`${APP}/dsh-pet-ng-7340/whisper?pet=main`, { method: 'POST' });
   check('碎碎念生成成功', whisper.body?.ok === true, whisper.body);
@@ -128,6 +135,12 @@ try {
   check('碎碎念写入 /state', typeof say === 'string' && say.includes('mock'), say);
 
   // 5) 对话 → 通知帧 + 工作状态
+  // 若本机同时跑着 dsh-pet-ng-bridge，它可能已点亮一个真实会话；先清掉它，
+  // 否则按多会话优先级 working 会正确压过这条对话的短时 success，导致下面的单源断言误报。
+  const activeExternalId = state1.body?.sections?.workStatus?.data?.sessionId;
+  if (typeof activeExternalId === 'string' && activeExternalId !== '') {
+    await postStatus({ sessionId: activeExternalId, state: null });
+  }
   const before = state1.body?.sections?.notify?.counter ?? 0;
   const chat = await json(`${APP}/dsh-pet-ng-7340/chat?pet=main`, {
     method: 'POST',
@@ -140,7 +153,44 @@ try {
   check('对话产生通知帧', (state2.body?.sections?.notify?.counter ?? 0) > before);
   check('工作状态切到 success', state2.body?.sections?.workStatus?.data?.state === 'success');
 
-  // 6) 记忆
+  // 6) 多会话状态灯（dsh-pet-ng-bridge 走的同一条协议）
+  const statusA = await postStatus({
+    sessionId: 'smoke-a',
+    sessionName: '前端会话',
+    state: 'waiting',
+    text: '等审批',
+    ttlSec: 60,
+  });
+  const statusB = await postStatus({
+    sessionId: 'smoke-b',
+    sessionName: '后端会话',
+    state: 'compacting',
+    text: '压缩上下文',
+    ttlSec: 60,
+  });
+  check('多会话 work-status 写入成功', statusA.body?.ok === true && statusB.body?.ok === true);
+  const state3 = await json(`${APP}/dsh-pet-ng-7340/state`);
+  const multi = state3.body?.sections?.workStatus?.data;
+  check(
+    '多会话按优先级展示 waiting，并带同一会话的 name/text',
+    multi?.state === 'waiting' &&
+      multi?.sessionId === 'smoke-a' &&
+      multi?.sessionName === '前端会话' &&
+      multi?.task === '等审批',
+    multi,
+  );
+
+  await postStatus({ sessionId: 'smoke-a', state: null });
+  const state4 = await json(`${APP}/dsh-pet-ng-7340/state`);
+  const fallback = state4.body?.sections?.workStatus?.data;
+  check(
+    '清空 A 后自动回落到 B 的 compacting',
+    fallback?.state === 'compacting' && fallback?.sessionId === 'smoke-b' && fallback?.sessionName === '后端会话',
+    fallback,
+  );
+  await postStatus({ sessionId: 'smoke-b', state: null });
+
+  // 7) 记忆
   const memory = await json(`${APP}/dsh-pet-ng-7340/chat?pet=main`);
   check('对话记忆已记录', Array.isArray(memory.body?.messages) && memory.body.messages.length >= 2);
 } finally {

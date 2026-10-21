@@ -20,7 +20,7 @@ import { Writable } from 'node:stream';
 import { apply } from '../api/host.ts';
 
 /** 工作状态快照（= S 里 sections.workStatus 的 data；ts 已由叶子 counter 取代，不再出现） */
-type Snapshot = { state: string | null; task: string | null };
+type Snapshot = { state: string | null; task: string | null; sessionId?: string | null; sessionName?: string | null };
 type Listener = (session: unknown, event: unknown) => void;
 /** 一个插件的测试实例：发事件 + 读快照 + 收尾 */
 type Harness = {
@@ -249,6 +249,19 @@ describe('任务文案生命周期 —— 现场场景 2：任务结束后永久
     t.after(h.dispose);
     h.emit('ghost', TODO(1, ['in_progress', '幽灵任务']));
     assert.equal((await h.snapshot()).task, null);
+  });
+});
+
+describe('会话显示名 —— 供多会话气泡/调试识别来源', () => {
+  test('无标题时用 session id 前 8 位，session/title 到达后更新', async (t) => {
+    const h = setup();
+    t.after(h.dispose);
+    h.emit('abcdef123456', TURN_START(1));
+    assert.equal((await h.snapshot()).sessionName, 'abcdef12');
+
+    h.emit('abcdef123456', { type: 'session/title', seq: 2, data: { title: '前端会话' } });
+    assert.equal((await h.snapshot()).sessionName, '前端会话');
+    assert.equal((await h.snapshot()).sessionId, 'abcdef123456');
   });
 });
 
