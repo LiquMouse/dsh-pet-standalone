@@ -835,6 +835,7 @@ export function createBridge(options = {}) {
 
     const activeEvent =
       type === 'turn/start' ||
+      type === 'step/start' ||
       type === 'tool/call' ||
       type === 'tool/result' ||
       type === 'approval/asked' ||
@@ -862,6 +863,19 @@ export function createBridge(options = {}) {
           textSource: entry.activeSubagents.size > 0 ? 'event' : null,
           immediate: false,
         });
+        break;
+      }
+      case 'step/start': {
+        // 一个 turn 内会有多个 step：每次 tool/result 后，模型重新思考时 DSH 先发 step/start。
+        // 只靠 turn/start 会让后续思考永远停在 result/working，必须在这里恢复 thinking。
+        if (entry.state !== 'waiting' && entry.state !== 'compacting' && !TERMINAL_STATES.has(entry.state)) {
+          const next = entry.activeSubagents.size > 0 ? 'subagent' : 'thinking';
+          setState(entry, next, {
+            text: next === 'subagent' ? subagentText(entry) : null,
+            textSource: next === 'subagent' ? 'event' : null,
+            immediate: false,
+          });
+        }
         break;
       }
       case 'tool/call': {

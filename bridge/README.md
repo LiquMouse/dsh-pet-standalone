@@ -133,27 +133,28 @@ dsh-pet-ng 的 `WorkStatusStore` 决定。这样多个 dsh-tui 进程同时运�
 
 ## 事件映射
 
-| DSH 事件                                         | bridge 行为                                                        |
-| ------------------------------------------------ | ------------------------------------------------------------------ |
-| `turn/start`                                     | `thinking`；清空上一轮文案；有活跃子代理时进入 `subagent`          |
-| `tool/call` 普通工具                             | `working`，记录工具名                                              |
-| `tool/call` + `ask_user_question`                | `waiting`，文案取问题文本                                          |
-| `approval/asked`                                 | `waiting`，记录 `reason` / `toolName`                              |
-| `approval/decided`                               | 恢复审批前的状态；有活跃子代理则回到 `subagent`                    |
-| `tool/result` 正常                               | `result`；有活跃子代理时保持 `subagent`                            |
-| `tool/result` + `data.error` / `message.isError` | 短时 `error`（4 秒），随后恢复之前的进行中状态                     |
-| `compaction/start`                               | `compacting`                                                       |
-| `compaction/summary`                             | 更新文案为“正在生成摘要”                                           |
-| `compaction/end`                                 | 恢复压缩前状态；有活跃子代理则回到 `subagent`；带 error 时短时错误 |
-| `subagent/catalog`                               | 登记 `childId` / `label` / `mode`，进入 `subagent`                 |
-| `tool/call` + `subagent/subagent_fork`           | 先登记子代理；没有更高状态时进入 `subagent`                        |
-| `agent/inbox/spliced` 的 `subagent-settled`      | 按 `senderSessionId` 移除对应子代理                                |
-| 子会话 `turn/end` / `session/disposed`           | 从父会话移除对应子代理                                             |
-| `turn/end completed`                             | 短时 `success`（4 秒）后清空该 session                             |
-| `turn/end error/max-tokens/timeout`              | 短时 `error`（4 秒）后清空                                         |
-| `turn/end aborted` / 其他未知结束原因            | 立即清空该 session                                                 |
-| `todo/write`                                     | 更新该 session 的当前任务文案，不切档位                            |
-| 长时间无事件                                     | 发 `{sessionId, state: null}`；`waiting` 的空闲阈值更长            |
+| DSH 事件                                         | bridge 行为                                                         |
+| ------------------------------------------------ | ------------------------------------------------------------------- |
+| `turn/start`                                     | `thinking`；清空上一轮文案；有活跃子代理时进入 `subagent`           |
+| `step/start`                                     | 同一 turn 内重新思考 → `thinking`（工具返回后继续下一步时恢复思考） |
+| `tool/call` 普通工具                             | `working`，记录工具名                                               |
+| `tool/call` + `ask_user_question`                | `waiting`，文案取问题文本                                           |
+| `approval/asked`                                 | `waiting`，记录 `reason` / `toolName`                               |
+| `approval/decided`                               | 恢复审批前的状态；有活跃子代理则回到 `subagent`                     |
+| `tool/result` 正常                               | `result`；有活跃子代理时保持 `subagent`                             |
+| `tool/result` + `data.error` / `message.isError` | 短时 `error`（4 秒），随后恢复之前的进行中状态                      |
+| `compaction/start`                               | `compacting`                                                        |
+| `compaction/summary`                             | 更新文案为“正在生成摘要”                                            |
+| `compaction/end`                                 | 恢复压缩前状态；有活跃子代理则回到 `subagent`；带 error 时短时错误  |
+| `subagent/catalog`                               | 登记 `childId` / `label` / `mode`，进入 `subagent`                  |
+| `tool/call` + `subagent/subagent_fork`           | 先登记子代理；没有更高状态时进入 `subagent`                         |
+| `agent/inbox/spliced` 的 `subagent-settled`      | 按 `senderSessionId` 移除对应子代理                                 |
+| 子会话 `turn/end` / `session/disposed`           | 从父会话移除对应子代理                                              |
+| `turn/end completed`                             | 短时 `success`（4 秒）后清空该 session                              |
+| `turn/end error/max-tokens/timeout`              | 短时 `error`（4 秒）后清空                                          |
+| `turn/end aborted` / 其他未知结束原因            | 立即清空该 session                                                  |
+| `todo/write`                                     | 更新该 session 的当前任务文案，不切档位                             |
+| 长时间无事件                                     | 发 `{sessionId, state: null}`；`waiting` 的空闲阈值更长             |
 
 插件还监听 `agent/status` / `agent/disposed` 作为生命周期兜底：即使 `turn/end` 因插件重载或事件顺序
 漏掉，agent 进入 idle 后也不会让宠物永久停在「干活」。

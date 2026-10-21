@@ -40,6 +40,7 @@ export function reduceWorkStatus(event: {
 }): HostWorkStatusState | null {
   switch (event?.type) {
     case 'turn/start':
+    case 'step/start':
       return 'thinking';
     case 'tool/call': {
       // 问用户问题的工具（选择题弹窗）＝ 等用户答复，不是普通干活

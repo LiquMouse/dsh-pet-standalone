@@ -115,6 +115,31 @@ test('tool/result 的 message.isError 与 data.error 都识别为错误并短时
   await bridge.dispose();
 });
 
+test('同一 turn 内 tool/result 后 step/start 会重新进入 thinking', async () => {
+  const { bridge, posts } = createMemoryBridge();
+  const session = rootSession('step-session', '多步会话');
+
+  bridge.handleSessionEvent(session, event('turn/start'));
+  bridge.handleSessionEvent(session, event('step/start', { turn: 1, step: 1 }));
+  bridge.handleSessionEvent(session, event('tool/call', { name: 'bash', callId: 'call-1' }));
+  await bridge.flushNow();
+  assert.equal(latestFor(posts, 'step-session').state, 'working');
+
+  bridge.handleSessionEvent(session, event('tool/result', { callId: 'call-1' }));
+  await bridge.flushNow();
+  assert.equal(latestFor(posts, 'step-session').state, 'result');
+
+  bridge.handleSessionEvent(session, event('step/start', { turn: 1, step: 2 }));
+  await bridge.flushNow();
+  assert.equal(latestFor(posts, 'step-session').state, 'thinking');
+
+  bridge.handleSessionEvent(session, event('tool/call', { name: 'bash', callId: 'call-2' }));
+  await bridge.flushNow();
+  assert.equal(latestFor(posts, 'step-session').state, 'working');
+
+  await bridge.dispose();
+});
+
 test('compaction/start → compacting，summary 更新文案，end 恢复 priorState', async () => {
   const { bridge, posts } = createMemoryBridge();
   const session = rootSession('session-a', '压缩会话');

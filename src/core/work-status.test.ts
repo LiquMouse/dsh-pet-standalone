@@ -24,8 +24,9 @@ import {
 describe('reduceWorkStatus —— 事件 → 档位', () => {
   const end = (kind: string) => ({ type: 'turn/end', data: { reason: { kind } } });
 
-  test('turn/start → thinking', () => {
+  test('turn/start / step/start → thinking（同一 turn 内每一步都重新思考）', () => {
     assert.equal(reduceWorkStatus({ type: 'turn/start', data: {} }), 'thinking');
+    assert.equal(reduceWorkStatus({ type: 'step/start', data: { turn: 1, step: 2 } }), 'thinking');
   });
 
   test('turn/end：completed → success、错误系 → error、blocked → waiting', () => {
