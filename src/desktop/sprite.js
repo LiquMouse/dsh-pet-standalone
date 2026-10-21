@@ -211,7 +211,7 @@ class PetSprite {
     stage.style.transform = 'translateY(' + this.bottomPad + 'px)';
     this.stage = stage;
     this.videoA = document.createElement('video');
-    this.videoA.className = 'pet-video is-front';
+    this.videoA.className = 'pet-video is-live is-front';
     this.videoB = document.createElement('video');
     this.videoB.className = 'pet-video';
     for (const v of [this.videoA, this.videoB]) {
@@ -447,7 +447,17 @@ class PetSprite {
     return this.pos.y + this.halfH;
   }
 
-  // 双缓冲切换（与浏览器同一套：前台 opacity 切换 + 降级视频清 handler 并停播，防残留 ended 雪崩）
+  /**
+   * 首帧就绪后至少再等两帧，确保新视频真的已经进入合成器，再撤旧层。
+   * @param {() => void} callback
+   */
+  afterTwoRafs(callback) {
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(callback);
+    });
+  }
+
+  // 双缓冲切换：新视频先在旧层下面播放并确认首帧，再抬到前台；不做 opacity 过渡。
   /** @param {string} next @param {boolean} nextOnce */
   switchTo(next, nextOnce) {
     if (!next) return;
@@ -463,9 +473,11 @@ class PetSprite {
     }
     const gen = ++this.gen;
     this.pending = { anim: next, once: nextOnce, gen };
+    this.anim = next;
     const target = this.front === 0 ? this.videoB : this.videoA;
     const el = target;
     if (!el) return;
+    el.classList.add('is-live');
     el.src = this.assetBase + encodeURIComponent(next) + (S.ANIMATION_EXT || '.webm');
     el.loop = !nextOnce;
     el.muted = true;
@@ -479,6 +491,7 @@ class PetSprite {
     const loadGuard = (why) => {
       if (!this.pending || this.pending.gen !== gen) return;
       this.pending = null;
+      if (!el.classList.contains('is-front')) el.classList.remove('is-live');
       console.warn('[dsh-petNG] 素材加载失败 pet=' + this.pet.id + ' anim=' + next + '：' + why + '（已释放本次切换）');
     };
     const loadTimer = window.setTimeout(() => loadGuard('10s 超时'), 10000);
@@ -492,23 +505,51 @@ class PetSprite {
       window.clearTimeout(loadTimer);
       el.onerror = null;
       if (this.pending && this.pending.gen !== gen) return;
-      const old = this.front === 0 ? this.videoA : this.videoB;
-      el.classList.add('is-front');
-      if (old && old !== el) {
-        old.classList.remove('is-front');
-        old.onended = null;
-        old.pause();
-      }
-      this.front = this.front === 0 ? 1 : 0;
-      this.pending = null;
       el.style.transform = this.facing === 'right' ? 'scaleX(-1)' : '';
-      el.play().catch(() => {});
-      // 点击 Q 弹：等新动画就位后才压（压的是新点击动画的首帧，与浏览器一致）
-      if (this.pendingSquash) {
-        this.pendingSquash = false;
-        this.startSquash(el);
-      }
-      if (this.pendingMove) this.startMoveDrive(el);
+
+      /** 新视频首帧已进入合成器，且再等两个 rAF 后才允许替换旧层。 */
+      const promote = () => {
+        if (!this.pending || this.pending.gen !== gen) return;
+        const old = this.front === 0 ? this.videoA : this.videoB;
+        el.classList.add('is-front');
+        if (old && old !== el) {
+          old.classList.remove('is-front');
+          old.classList.remove('is-live');
+          old.onended = null;
+          old.pause();
+        }
+        this.front = this.front === 0 ? 1 : 0;
+        this.pending = null;
+        // 点击 Q 弹：等新动画真正上屏后才压（压的是新点击动画的首帧，与浏览器一致）
+        if (this.pendingSquash) {
+          this.pendingSquash = false;
+          this.startSquash(el);
+        }
+        if (this.pendingMove) this.startMoveDrive(el);
+      };
+
+      const waitFirstFrame = () => {
+        if (this.pending && this.pending.gen !== gen) return;
+        if (typeof el.requestVideoFrameCallback === 'function') {
+          el.requestVideoFrameCallback(() => {
+            if (this.pending && this.pending.gen !== gen) return;
+            this.afterTwoRafs(promote);
+          });
+        } else {
+          // 极少数不支持 rVFC 的环境：双 rAF 回退（旧层仍在，期间不会露空白）。
+          this.afterTwoRafs(promote);
+        }
+      };
+
+      // 先播放新视频（此时它只有 is-live、没有 is-front，z-index 低于旧层），
+      // 旧层继续显示盖住它；首帧确认后再换前台。
+      void el
+        .play()
+        .then(waitFirstFrame)
+        .catch(() => {
+          // 播放被拒绝时仍按“双 rAF + 旧层兜底”完成一次切换，避免永久卡在 pending。
+          this.afterTwoRafs(promote);
+        });
     };
     el.addEventListener('loadeddata', onReady);
     if (el.readyState >= 2) onReady();

@@ -106,11 +106,15 @@ describe('源码守卫 —— sprite.js 必须走唯一入口', () => {
     }
   });
 
-  test('位置驱动不再自己排帧：sprite.js 里只剩 Q 弹挤压那一段 rAF', () => {
+  test('位置驱动不再自己排帧：sprite.js 里只剩视觉挤压与切帧确认的 rAF', () => {
     // 漫游/拖拽/抛掷的帧调度已收口到 createLoop（含"cancel 后已排队的帧也不执行"）。
-    // 残留的 rAF 只该属于视觉挤压（纯表现，不写位置），共 2 处 request + 2 处 cancel。
-    assert.equal(count(spriteSrc, 'requestAnimationFrame'), 2, 'rAF 只该剩 Q 弹挤压那两处');
+    // 允许的 rAF：Q 弹挤压 2 处 + afterTwoRafs 双 rAF 2 处（切视频首帧确认，纯表现，不写位置）。
+    assert.equal(count(spriteSrc, 'requestAnimationFrame'), 4, 'rAF 只该剩 Q 弹挤压与 afterTwoRafs 两处');
     assert.equal(count(spriteSrc, 'cancelAnimationFrame'), 2, 'cancel 同理');
+    assert.match(
+      spriteSrc,
+      /afterTwoRafs\(callback\)[\s\S]*requestAnimationFrame\(\(\) => \{[\s\S]*requestAnimationFrame\(callback\)/,
+    );
     // 反过来说：一旦有人在这里又手写一个位置循环，上面两条会立刻挂
     assert.equal(count(spriteSrc, 'moveToken'), 0, 'token 式取消应已被 Loop 取代');
     assert.equal(count(spriteSrc, 'throwToken'), 0);

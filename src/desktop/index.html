@@ -47,11 +47,16 @@
         height: 100%;
         object-fit: contain;
         pointer-events: none;
-        opacity: 0;
-        transition: opacity 0.18s ease;
+        visibility: hidden;
+        z-index: 1;
+      }
+      /* 双层视频：新层先在旧层后面播放并确认首帧，再由 JS 抬到前台；
+         全程不做 opacity 过渡，避免快速切动画时出现淡入淡出/空白。 */
+      video.pet-video.is-live {
+        visibility: visible;
       }
       video.pet-video.is-front {
-        opacity: 1;
+        z-index: 2;
       }
       .pet-hit {
         position: absolute;
