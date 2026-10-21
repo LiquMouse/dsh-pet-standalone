@@ -128,6 +128,7 @@ Electron 桌宠
 ```text
 bridge/
 ├─ package.json
+├─ cordis.patch.yml   # 仅当 bridge 要作为可安装 bundle 时必须
 ├─ index.js
 └─ README.md
 ```
@@ -146,6 +147,25 @@ export function apply(ctx) {
   // ctx.on('session/event', ...)
 }
 ```
+
+如果希望用 DSH 的 `plugin_manager` 安装/启用 bridge，则 bridge 必须是一个**合法 DSH bundle**：
+
+- `package.json` 增加：
+  ```json
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+  ```
+- `cordis.patch.yml` 插入 bridge 自己的宿主行，例如：
+  ```yaml
+  - insert:
+      - id: dsh-pet-ng-bridge
+        name: 'dsh-pet-ng-bridge'
+  ```
+- `id` 必须全局唯一，建议等于包名。
+- 只有普通 `package.json` 而没有 `dsh.bundle.patch` 的本地包，`plugin_manager` 会按 `not-bundle` 处理，不能当成 bundle 启用。
 
 ### 3.2 事件监听
 
@@ -239,6 +259,42 @@ Map<sessionId, {
 - `compaction/start` / `compaction/end` 是真实 DSH 事件；不要用“文件多久没变”硬猜压缩。
 - 子代理没有单一的 `subagent/start` 事件，必须组合 `subagent/catalog`、`tool/call`、`agent/inbox/spliced` 和子会话状态。
 - 空闲阈值对 `waiting` 应更长；不要让审批等待被 30 秒超时误清。
+
+### 3.6 创造模式与安装方式
+
+DSH 的 `cordis` preset 是「创造模式」，它提供：
+
+- 标准模式已有的工具；
+- 运行时检查能力；
+- 插件实验工具；
+- 默认启用 `plugin_manager` 工具（其他 preset 默认关闭）。
+
+但创造模式**不是插件开发的硬性前提**。它不会替你写插件代码，也不是插件 API / patch 格式的唯一来源。插件开发的事实来源仍然是：
+
+- 本仓库源码；
+- DSH 包 README 与 API；
+- `cordis.patch.yml` / DSH bundle 契约；
+- 实际加载和运行日志。
+
+推荐做法：
+
+1. **不要为了写代码先切创造模式。**
+   标准模式就足够编辑仓库、写测试、跑 `node --check`、执行 `npm run typecheck`。
+
+2. **需要自动化安装/启用/检查 profile 时再用创造模式。**
+   `plugin_manager` 可以安装、查看、启用、禁用、移除 bundle，并在 HMR 开启时即时应用；但每次操作需要 `danger-full-access` 或逐次审批，且会影响整个 profile 的所有会话。
+
+3. **手动安装路径也可以。**
+   在 dsh-tui profile 的 `package.json` 里加入本地依赖，并在 `cordis.patch.yml` 插入 bridge 行，重启 TUI。这条路径不需要创造模式。
+
+4. **创造模式不能编辑 agent preset 组成。**
+   它可以管理 profile 插件，但不是用来修改 preset 名单的工具。
+
+5. **对 bridge 这种小型宿主插件，优先手动安装 + 标准模式开发。**
+   只有当你希望智能体使用 `plugin_manager` 做安装/运行时检查时，才切到创造模式。
+
+禁止把“创造模式”当成绕过包结构、版本号、bundle patch 或 profile 加载规则的工具。
+
 
 ---
 
