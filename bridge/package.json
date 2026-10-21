@@ -1,0 +1,29 @@
+{
+  "name": "dsh-pet-ng-bridge",
+  "version": "0.1.0",
+  "description": "dsh-tui 宿主侧桥接插件：把 DSH 会话事件推送到本机 dsh-pet-ng 桌宠",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "check": "node --check index.js && node --check test/bridge.test.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "license": "MIT"
+}
