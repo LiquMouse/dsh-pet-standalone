@@ -41,7 +41,6 @@ export const DEFAULT_PROBE_TIMEOUT_MS = 350;
 
 const TERMINAL_STATES = new Set(['success', 'error']);
 const NON_TERMINAL_STATES = new Set(['thinking', 'working', 'result', 'waiting', 'compacting', 'subagent']);
-const WORK_STATES = new Set([...NON_TERMINAL_STATES, ...TERMINAL_STATES]);
 const USER_QUESTION_TOOL = 'ask_user_question';
 
 const NOOP_LOGGER = Object.freeze({
