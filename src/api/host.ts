@@ -56,7 +56,13 @@ import {
   whisperPeriodSec,
   type ConfigPaths,
 } from '../core/config';
-import { currentTaskFromTodo, reduceWorkStatus } from '../core/work-status';
+import {
+  currentTaskFromTodo,
+  fallbackSessionName,
+  reduceWorkStatus,
+  truncateText,
+  type HostWorkStatusState,
+} from '../core/work-status';
 import {
   agentErrorFrame,
   isCompletionTurnEnd,
@@ -96,6 +102,14 @@ const ROUTE_PREFIX = '/dsh-pet-ng-7340';
 // 额外宠物（pet pack）说明：校验/扫描已收敛到 ./config（readAllConfig 内部逐字段合并），
 // 这里不再有 host 侧拷贝——文件宠物与主宠物一样，统一从 readAllConfig 的成品读取。
 // ---------------------------------------------------------------------------
+
+/** 从 session header / 顶层标题取会话显示名；取不到时用 session id 前 8 位。 */
+function workSessionNameOf(session: unknown, sessionId: string): string {
+  const s = session as { title?: unknown; name?: unknown; header?: { title?: unknown; name?: unknown } | null } | null;
+  const raw = s?.header?.title ?? s?.header?.name ?? s?.title ?? s?.name;
+  const title = truncateText(raw, 80);
+  return title ?? fallbackSessionName(sessionId);
+}
 
 /** 宿主主体：注册 `/dsh-pet-ng-7340` 前缀路由（全部业务端点的唯一实现）。 */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 应用注入的 ctx（webServer 等能力无静态类型）
@@ -280,6 +294,8 @@ export function apply(ctx: any): void {
   // tool/result、approval/asked、turn/end、todo/write（只更新任务详情文案，不切档位）。
   // 纯监听不调用模型；有宠物启用 workStatusEnabled 时才被浏览器侧消费（host 侧恒轻量监听）。
   ctx.effect(() => {
+    /** 本地监听器的 transient 状态（审批 / 压缩）恢复点；只在本进程收到原始事件时使用。 */
+    const priorStates = new Map<string, HostWorkStatusState | null>();
     const dispose = ctx.on('session/event', (session: unknown, event: unknown) => {
       const type = (event as { type?: string } | null)?.type;
       if (!type) return;
@@ -288,6 +304,16 @@ export function apply(ctx: any): void {
           (session as { id?: unknown } | null)?.id ??
           'unknown',
       );
+      const sessionName = workSessionNameOf(session, sessionId);
+
+      // 标题变化：只更新已存在条目的显示名，不制造幽灵条目。
+      if (type === 'session/title') {
+        const rawTitle = (event as { data?: { title?: unknown } } | null)?.data?.title;
+        const title = truncateText(rawTitle, 80);
+        if (title && workStatus.has(sessionId) && workStatus.setSessionName(sessionId, title)) publishWorkStatus();
+        return;
+      }
+
       if (type === 'todo/write') {
         // 任务详情文案：只写**该会话**的条目（state/task 同源，不再有全局字段，也就不可能串会话）。
         // 会话没有活动条目（已空闲/已清理）→ 不动：它不会被展示，写进去只会成为一条"幽灵文案"。
@@ -306,8 +332,25 @@ export function apply(ctx: any): void {
         // 新一轮也开始新的任务上下文：清掉上一轮留下的任务详情文案（issue #59），否则它会一直挂着。
         // 代价：goal 续跑这类多轮任务，每轮开头会回落一瞬档位文案，直到本轮（通常在开头几步内）
         // 再写一次 todo 清单。
+        priorStates.delete(sessionId);
         workStatus.setTask(sessionId, null);
         publishWorkStatus(); // 清掉上一轮任务文案也要写 S
+      }
+      if ((type === 'approval/asked' || type === 'compaction/start') && workStatus.has(sessionId)) {
+        priorStates.set(sessionId, workStatus.stateOf(sessionId) ?? null);
+      }
+      if (type === 'approval/decided' || type === 'compaction/end') {
+        const prior = priorStates.get(sessionId) ?? null;
+        priorStates.delete(sessionId);
+        const seq = Number((event as { seq?: unknown }).seq ?? 0);
+        if (prior) {
+          if (workStatus.setState(sessionId, prior, seq, sessionName)) publishWorkStatus();
+          notify.onTerminalState(sessionId, prior);
+        } else {
+          notify.cancelTerminal(sessionId);
+          if (workStatus.clear(sessionId)) publishWorkStatus();
+        }
+        return;
       }
       const next = reduceWorkStatus(
         event as { type?: string; data?: Record<string, unknown> & { reason?: { kind?: string } } },
@@ -316,6 +359,7 @@ export function apply(ctx: any): void {
         // turn/end 的 null（aborted / 未知 kind）＝该会话回合已结束：清掉会话状态，让展示回到空闲或
         // 落到其他活跃会话，防止回合被打断后永久卡在上一档；其他事件的 null 是"不关心"，忽略。
         if (type === 'turn/end') {
+          priorStates.delete(sessionId);
           notify.cancelTerminal(sessionId); // 条目都要清了，别留一个到点后无事可做的定时器
           workStatus.clear(sessionId); // 条目连同任务详情文案一起消失（clear 内部会重算展示）
           publishWorkStatus(); // 回合被打断 → 回到空闲：前端据此收起常驻气泡
@@ -328,8 +372,8 @@ export function apply(ctx: any): void {
       // Date.now() 当 seq 的陈旧文案会抢走真实对话结果的展示，见 work-status.ts）。
       const changed =
         next === 'success' || next === 'error'
-          ? workStatus.setTerminal(sessionId, next, seq)
-          : workStatus.setState(sessionId, next, seq);
+          ? workStatus.setTerminal(sessionId, next, seq, sessionName)
+          : workStatus.setState(sessionId, next, seq, sessionName);
       if (!changed) return;
       publishWorkStatus(); // 档位变了 → 写 S（前端据此切动画 + 气泡）
       // 终态只展示短暂窗口后自动清理：陈旧完成态不再浮上来（Bug 3 的一环，顺带缓解 Bug 2 残留）。

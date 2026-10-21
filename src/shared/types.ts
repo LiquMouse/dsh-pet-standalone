@@ -121,7 +121,7 @@ export interface Pet {
   physics?: PhysicsParams;
   /** 全局默认：拖拽抛掷是否锁定在当前屏幕（归属规则同 physics） */
   confineToScreen?: boolean;
-  /** 条目级：工作状态气泡文案（二维数组，外层索引 = workStatus 档位 0..5，内层每档可多句随机抽；
+  /** 条目级：工作状态气泡文案（二维数组，外层索引 = workStatus 档位 0..7，内层每档可多句随机抽；
    *  host 合并已填默认，拍平时吹入；整字段缺失 = 不弹工作状态文本，只播动画） */
   workStatusTexts?: string[][];
   /** 全局默认：碎碎念单独指定的服务商 + 模型（host 合并已填默认，拍平时吹入；

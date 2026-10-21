@@ -51,7 +51,9 @@ PetSprite.prototype.onWorkTick = function onWorkTick(snapshot, tick) {
     return;
   }
   const idx = S.WORK_STATUS_INDEX[state];
-  const slot = pool[idx];
+  // 旧用户配置可能只有 6 档动画/文案；新档位 compacting/subagent 回落到 working/thinking
+  // 的现有槽位，保证升级后不因未补素材而整档失效。内置默认配置已补齐 8 档。
+  const slot = pool[idx] ?? pool[1] ?? pool[0];
   if (slot === undefined) {
     console.error('[dsh-petNG] work-status 档位索引越界：state=' + state + ' idx=' + idx);
     return;
@@ -72,12 +74,18 @@ PetSprite.prototype.onWorkTick = function onWorkTick(snapshot, tick) {
   this.stopMove();
   // 气泡文本：任务详情（todo/write 提供）优先，否则从条目级 workStatusTexts[档位]（数组）随机抽一句；
   // 整字段/整档缺失 = 不弹文本，只播动画（与浏览器同一语义）。
-  const textGroup = Array.isArray(this.pet.workStatusTexts) ? this.pet.workStatusTexts[idx] : undefined;
+  const textGroups = Array.isArray(this.pet.workStatusTexts) ? this.pet.workStatusTexts : [];
+  const textGroup = textGroups[idx] ?? textGroups[1] ?? textGroups[0];
   const configuredText =
     Array.isArray(textGroup) && textGroup.length > 0
       ? textGroup[Math.floor(Math.random() * textGroup.length)]
       : undefined;
-  this.workText = (snapshot && snapshot.task) || configuredText || null;
+  // 多会话展示：state/task/sessionName 来自同一个 best session（host 已聚合）。
+  // 气泡带上会话名，用户才能看出当前是哪条会话在跑；单会话时也一样，代价很小。
+  const bodyText = (snapshot && snapshot.task) || configuredText || null;
+  const sessionName =
+    snapshot && typeof snapshot.sessionName === 'string' && snapshot.sessionName !== '' ? snapshot.sessionName : null;
+  this.workText = sessionName ? (bodyText ? `${sessionName}：${bodyText}` : sessionName) : bodyText;
   const terminal = state === 'success' || state === 'error';
   // 气泡点亮/收起只在状态变化时动作：同状态后续 tick（todo 文案更新、其它会话事件搅动 ts）
   // 不重新点亮**已自动收起的终态气泡**——否则"任务完成"的气泡会被后续 ts 变化反复弹回（Bug 2，

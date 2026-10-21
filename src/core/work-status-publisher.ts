@@ -4,22 +4,22 @@
  * 两件事：
  *   1. **快照发布**：把 WorkStatusStore 的聚合结果写进状态仓的 `workStatus` 区。
  *      只在内容真的变了时才写——每次写都会推进 counter，前端据此重播档位动画；会话事件很密
- *      （每个 tool/call 都来），无条件写会把动画刷成幻灯片。判据用**内容**（state + task）
- *      而不是 store 的 ts：ts 是 Date.now()（毫秒分辨率），同一毫秒内连改两次会被误判成
- *      "没变化"而漏写（测试里连发事件就会踩到）。
- *   2. **外部状态灯**（`POST /work-status`）：脚本 / IDE 插件 / CI 把桌宠当一盏灯用。
- *      离开 DSH 之后，6 个档位里只有「思考 / 成功 / 出错」还能被真实事件触发，另外三个
- *      （working / result / waiting）描述的是「agent 在调工具、在等你确认」——本地没有 agent。
- *      与其让它们变成死档位，不如把入口开放出去。
- *
- * 外部灯**复用同一条链路**：写进同一个 WorkStatusStore（独立会话 id），动画、气泡文案、
- * 优先级聚合、终态清理全部沿用，渲染端零改动。
+ *      （每个 tool/call 都来），无条件写会把动画刷成幻灯片。判据用**内容**
+ *      （state/task/sessionId/sessionName/kind）而不是 store 的 ts。
+ *   2. **外部状态灯**（`POST /work-status`）：脚本 / IDE 插件 / CI / dsh-pet-ng-bridge 把桌宠
+ *      当状态灯用。每个 sessionId 独立 TTL；旧客户端不传 sessionId 时仍落到固定兼容会话。
  */
-import { EXTERNAL_STATUS_SESSION, WorkStatusStore, type ExternalWorkStatusInput } from './work-status';
+import {
+  EXTERNAL_STATUS_SESSION,
+  fallbackSessionName,
+  WorkStatusStore,
+  type ExternalWorkStatusInput,
+  type WorkStatusSnapshot,
+} from './work-status';
 
 export interface WorkStatusPublisherOptions {
   /** 把快照写进状态仓（`state.writeSection('workStatus', data)`） */
-  writeSection: (data: { state: string | null; task: string | null }) => void;
+  writeSection: (data: WorkStatusSnapshot) => void;
 }
 
 export interface WorkStatusPublisher {
@@ -40,41 +40,66 @@ export function createWorkStatusPublisher(options: WorkStatusPublisherOptions): 
   let publishedWork = '\u0000';
   const publish = (): void => {
     const snap = store.snapshot();
-    const key = String(snap.state) + '\u0000' + String(snap.task);
+    const key = [
+      String(snap.state),
+      String(snap.task),
+      String(snap.sessionId ?? ''),
+      String(snap.sessionName ?? ''),
+      String(snap.kind ?? ''),
+    ].join('\u0000');
     if (key === publishedWork) return;
     publishedWork = key;
-    writeSection({ state: snap.state, task: snap.task });
+    writeSection(snap);
   };
 
-  let externalClearTimer: ReturnType<typeof setTimeout> | undefined;
+  /** 每个外部 session 独立计时；value 为 undefined 表示已登记但 ttlSec=0（不自动清）。 */
+  const externalClearTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const externalSessionIds = new Set<string>();
+
+  const cancelExternalTimer = (sessionId: string): void => {
+    const timer = externalClearTimers.get(sessionId);
+    if (timer !== undefined) clearTimeout(timer);
+    externalClearTimers.delete(sessionId);
+  };
+
+  const clearExternalSession = (sessionId: string): void => {
+    cancelExternalTimer(sessionId);
+    externalSessionIds.delete(sessionId);
+    if (store.clear(sessionId)) publish();
+  };
 
   const applyExternal = (input: ExternalWorkStatusInput): void => {
-    // 每次写入都重排 TTL：后一次写入代表"任务还在继续"，不该被上一条的定时器提前清掉
-    if (externalClearTimer) {
-      clearTimeout(externalClearTimer);
-      externalClearTimer = undefined;
-    }
+    const sessionId = input.sessionId ?? EXTERNAL_STATUS_SESSION;
+    const sessionName = input.sessionName ?? fallbackSessionName(sessionId);
+
+    // 每次写入都重排该 session 的 TTL：后一次写入代表"任务还在继续"，不该被上一条定时器提前清掉。
+    cancelExternalTimer(sessionId);
+
     if (input.state === null) {
-      if (store.clear(EXTERNAL_STATUS_SESSION)) publish();
+      clearExternalSession(sessionId);
       return;
     }
+
+    externalSessionIds.add(sessionId);
+
     // 终态排他：先扫掉别处遗留的终态（对话刚结束的成功/出错会挂 60s），否则它们按优先级/seq
-    // 抢走展示——「灯点亮了，宠物还在演上一轮结果」，或者反过来灯的成功文案压住真实对话结果
-    // （外部 seq = Date.now()，永远比会话事件新）。进行中的档位不动：那是真的在干活。
+    // 抢走展示——「灯点亮了，宠物还在演上一轮结果」。进行中的档位不动：那是真的在干活。
     if (input.state === 'success' || input.state === 'error') {
-      store.setTerminal(EXTERNAL_STATUS_SESSION, input.state, Date.now());
+      store.setTerminal(sessionId, input.state, Date.now(), sessionName, 'external');
     } else {
-      store.clearTerminal(EXTERNAL_STATUS_SESSION);
-      store.setState(EXTERNAL_STATUS_SESSION, input.state, Date.now());
+      store.clearTerminal(sessionId);
+      store.setState(sessionId, input.state, Date.now(), sessionName, 'external');
     }
-    store.setTask(EXTERNAL_STATUS_SESSION, input.text);
+    store.setTask(sessionId, input.text);
     publish();
+
     if (input.ttlSec > 0) {
-      externalClearTimer = setTimeout(() => {
-        externalClearTimer = undefined;
-        if (store.clear(EXTERNAL_STATUS_SESSION)) publish();
+      const timer = setTimeout(() => {
+        externalClearTimers.delete(sessionId);
+        clearExternalSession(sessionId);
       }, input.ttlSec * 1000);
-      externalClearTimer.unref?.();
+      timer.unref?.();
+      externalClearTimers.set(sessionId, timer);
     }
   };
 
@@ -83,10 +108,9 @@ export function createWorkStatusPublisher(options: WorkStatusPublisherOptions): 
     publish,
     applyExternal,
     dispose(): void {
-      if (externalClearTimer) {
-        clearTimeout(externalClearTimer);
-        externalClearTimer = undefined;
-      }
+      for (const timer of externalClearTimers.values()) clearTimeout(timer);
+      externalClearTimers.clear();
+      externalSessionIds.clear();
     },
   };
 }

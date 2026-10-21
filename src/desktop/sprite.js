@@ -599,7 +599,8 @@ class PetSprite {
     const pool = this.animations.events?.workStatus;
     if (!pool || pool.length === 0) return false;
     const idx = S.WORK_STATUS_INDEX[state];
-    const slot = pool[idx];
+    // 与 events.js 同一兼容口径：旧 6 档配置用 working 槽位承接新档位。
+    const slot = pool[idx] ?? pool[1] ?? pool[0];
     if (slot === undefined) return false;
     const name = S.pickSlot(slot, this.anim); // 避开当前正播动画（避免连续重复）
     console.log(

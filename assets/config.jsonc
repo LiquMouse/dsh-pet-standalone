@@ -98,9 +98,10 @@
   // 状态灯气泡文本（pets[].workStatusEnabled 开启时展示；仅在 events.workStatus 动画触发时弹）。
   // 结构 = 二维数组，外层索引即档位（与 events.workStatus 动画索引一一对应，勿在中间插入新档）：
   //   0 thinking（turn/start）/ 1 working（工具调用）/ 2 result（工具返回）/
-  //   3 waiting（等确认）/ 4 success（turn/end completed）/ 5 error（turn/end error/max-tokens）
-  // 0/4/5 由对话本身触发；1/2/3 由**外部状态灯**触发（POST /dsh-pet-ng-7340/work-status，
-  // 任何脚本/IDE/CI 都能点亮——离开 DSH 后本地没有 agent，这三档靠外部驱动）。
+  //   3 waiting（等确认）/ 4 success（turn/end completed）/ 5 error（turn/end error/max-tokens）/
+  //   6 compacting（上下文压缩）/ 7 subagent（子代理运行）。
+  // 0/4/5 由对话本身触发；1/2/3/6/7 也可由外部状态灯或 dsh-pet-ng-bridge 驱动
+  // （POST /dsh-pet-ng-7340/work-status，新状态只追加到末尾，旧索引含义不变）。
   // 外部传了 text 时优先显示 text，本表只作缺省文案。
   // 每档内是多个备选句，播放时随机抽一句（想固定单句就只写一个；想换文案只改这里）。
   // 省略整个字段 = 不弹工作状态气泡文本（仍播动画）；省略某档 = 该档不显示文本。
@@ -110,7 +111,9 @@
     ["这一步处理好啦，接着看下一步", "搞定一步，继续看看哦~"],
     ["需要你确认一下呢", "这里要等你看一下哦", "轮到你来决定啦，等你~"],
     ["这一轮搞定啦，真棒！", "任务完成咯，可以摸鱼啦~"],
-    ["这一步好像没跑通呢", "刚才的操作遇到点问题哦", "这里卡了一下，再等等你呢"]
+    ["这一步好像没跑通呢", "刚才的操作遇到点问题哦", "这里卡了一下，再等等你呢"],
+    ["先把前面的对话压缩一下，马上继续", "正在整理上下文，稍等我一下"],
+    ["子代理正在并行处理，等它回来", "有个小帮手正在跑，马上汇总结果"]
   ],
   // ===================== 宠物物理（拖拽抛掷手感，全局默认，所有宠物共用；种类文件顶层可覆盖） =====================
   // gravity：抛掷下落/反弹的基础重力（px/s²）。默认 1400（数值越大落得越快）；0 = 无重力（合法，
@@ -172,7 +175,7 @@
       // 不需要碎碎念的宠物改为 false（设置页也可开关）。
       "whisperEnabled": true,
       // 状态灯默认开启：对话回合（思考 / 成功 / 出错）与 POST /dsh-pet-ng-7340/work-status
-      // （任何脚本都能点亮的 6 个档位）都按 animations.events.workStatus 数组切档位动画 + 气泡
+      // （任何脚本 / dsh-pet-ng-bridge 都能点亮的 8 个档位）都按 animations.events.workStatus 数组切档位动画 + 气泡
       // （纯展示，不调用模型）。
       "workStatusEnabled": true,
       // 宠物固定：true = 随机动画链不再抽「转向 / 移动」两档——宠物不自己翻朝向、也不自己
@@ -287,13 +290,17 @@
       //   index 3 = waiting（approval/asked 等待批准）
       //   index 4 = success（turn/end completed 完成）
       //   index 5 = error（turn/end error/max-tokens 出错/达上限）
+      //   index 6 = compacting（compaction/start 上下文压缩）
+      //   index 7 = subagent（子代理运行中）
       "workStatus": [
         "工作状态-思考冒泡",      // index 0 thinking（turn/start 回合开）
         "工作状态-忙碌点按",      // index 1 working（tool/call 工具调用）
         "工作状态-清点归档",      // index 2 result（tool/result 工具完成回整理）
         "工作状态-原地踱步张望",  // index 3 waiting（approval/asked 等待批准）
         "工作状态-雀跃庆祝",      // index 4 success（turn/end completed 完成）
-        "工作状态-垂头叹气冒汗"   // index 5 error（turn/end error/max-tokens 出错/达上限）
+        "工作状态-垂头叹气冒汗",  // index 5 error（turn/end error/max-tokens 出错/达上限）
+        "工作状态-清点归档",      // index 6 compacting（上下文压缩中；暂复用现有素材）
+        "工作状态-忙碌点按"       // index 7 subagent（子代理运行中；暂复用现有素材）
       ]
     }
   },

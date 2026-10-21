@@ -358,12 +358,13 @@ export function createPetRouter(deps: PetRouterDeps) {
     }
 
     // 本机任务状态灯：/dsh-pet-ng-7340/work-status（POST）
-    // 任何脚本 / IDE 插件 / CI / agent 都能把桌宠当状态灯用：
-    //   {"state":"working","text":"跑测试","ttlSec":600}   → 切「干活」并显示自定义文案
-    //   {"state":null}                                    → 清空，回到空闲
-    // state 的 6 个档位与 animations.events.workStatus 索引一致；text 覆盖档位气泡文案；
-    // ttlSec 缺省 900 秒（脚本崩了也不会让宠物永远卡在「干活」），0 = 不自动清。
-    // 落到同一个 WorkStatusStore（会话 id = dsh-pet-ng-external），动画与气泡零新增代码。
+    // 任何脚本 / IDE 插件 / CI / agent / dsh-pet-ng-bridge 都能把桌宠当状态灯用：
+    //   {"sessionId":"a","sessionName":"前端","state":"working","text":"跑测试","ttlSec":600}
+    //   {"sessionId":"a","state":null} → 只清该会话
+    //   {"state":"waiting","text":"确认"} → 旧客户端兼容（固定兼容会话）
+    // state 的 8 个档位与 animations.events.workStatus 索引一致；text 覆盖档位气泡文案；
+    // ttlSec 缺省 900 秒且按 session 独立计时，0 = 不自动清。
+    // 落到同一个 WorkStatusStore，最终由 WorkStatusStore 按会话优先级聚合展示。
     if (rest === 'work-status') {
       if (method !== 'POST') return { kind: 'json', status: 405, obj: { error: 'method not allowed' } };
       let parsed: unknown;
