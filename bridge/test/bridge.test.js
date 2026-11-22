@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import {
   createBridge,
+  fallbackSessionName,
   isSubagentToolName,
   isToolResultError,
   sessionIdOf,
@@ -239,6 +240,44 @@ test('多会话交错事件互不覆盖，标题变化只更新对应会话', as
   assert.equal(latestFor(posts, 'session-b').state, null);
   assert.equal(latestFor(posts, 'session-a').state, 'waiting');
 
+  await bridge.dispose();
+});
+
+test('turn 结束清条目后，下一轮仍保留会话标题（不再退回 session-）', async () => {
+  const { bridge, posts } = createMemoryBridge();
+  const id = 'session-31f16a2b-c776-44a1-a733-86e5e3fd9abb';
+  const session = rootSession(id);
+
+  bridge.handleSessionEvent(session, event('turn/start'));
+  bridge.handleSessionEvent(session, event('session/title', { title: '前端会话' }));
+  await bridge.flushNow();
+  assert.equal(latestFor(posts, id).sessionName, '前端会话');
+
+  // 一轮结束：条目被清掉（标题不该跟着消失）
+  bridge.handleSessionEvent(session, event('turn/end', { reason: { kind: 'aborted' } }));
+  await bridge.flushNow();
+  assert.deepEqual(bridge.snapshot(), [], 'aborted 后条目应被清空');
+
+  // 下一轮：条目重建，标题仍在
+  bridge.handleSessionEvent(session, event('turn/start'));
+  await bridge.flushNow();
+  assert.equal(latestFor(posts, id).state, 'thinking');
+  assert.equal(latestFor(posts, id).sessionName, '前端会话');
+  assert.equal(bridge.snapshot()[0].sessionName, '前端会话');
+
+  await bridge.dispose();
+});
+
+test('session-<uuid> 的兜底名不是毫无意义的 "session-"', async () => {
+  assert.equal(fallbackSessionName('session-31f16a2b-c776-44a1-a733-86e5e3fd9abb'), '31f16a2b');
+  assert.equal(fallbackSessionName('2959f0a5-286a-4647-bdbf-ea07bab3630d'), '2959f0a5');
+  assert.equal(fallbackSessionName(''), 'unknown');
+
+  const { bridge, posts } = createMemoryBridge();
+  const id = 'session-31f16a2b-c776-44a1-a733-86e5e3fd9abb';
+  bridge.handleSessionEvent(rootSession(id), event('turn/start'));
+  await bridge.flushNow();
+  assert.equal(latestFor(posts, id).sessionName, '31f16a2b', '标题未到时也要给出可读的兜底名');
   await bridge.dispose();
 });
 

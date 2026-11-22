@@ -122,7 +122,11 @@ dsh-pet-ng 的 `WorkStatusStore` 决定。这样多个 dsh-tui 进程同时运�
 - `state`：`thinking` / `working` / `result` / `waiting` / `success` / `error` /
   `compacting` / `subagent`，或 `null`（只清空该 session）。
 - `sessionName`：优先取 `session/title` 或 session header 的标题；取不到时用 session id
-  前 8 位。标题变化会更新。
+  前 8 位（形如 `session-<uuid>` 的 id 会先剥掉 `session-` 前缀，避免兜底成毫无意义的
+  `session-`）。标题变化会更新。
+- 标题缓存**跨轮次保留**：DSH 对每个会话只发一次 `session/title`，而状态条目会在每轮结束时
+  被清掉；若标题跟着条目一起删，第二轮起就只能显示 id 兜底（现象：`session-：…`）。
+  只有 `session/disposed` / `agent/disposed` 才丢弃标题，缓存上限 512 条、按插入顺序淘汰。
 - `text`：事件相关的短文案；没有时回落桌宠配置里的档位文案。
 - `ttlSec`：bridge 默认 75 秒，活跃 session 每 25 秒心跳刷新一次。
 - 显式清空时发 `state: null` + `ttlSec: 0`。

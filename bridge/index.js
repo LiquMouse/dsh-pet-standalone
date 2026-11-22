@@ -84,6 +84,17 @@ export function sessionTitleOf(session) {
   return titleOf(header?.title) ?? titleOf(header?.name) ?? titleOf(session.title) ?? titleOf(session.name);
 }
 
+/**
+ * 会话名兜底：dsh-tui 有些会话 id 形如 `session-<uuid>`，直接 slice(0, 8) 只会得到毫无意义的
+ * `session-`。先剥掉这段前缀再取前 8 位；剥完为空（纯前缀 / 空 id）则取末 8 位。
+ */
+export function fallbackSessionName(sessionId) {
+  const id = String(sessionId ?? '').trim();
+  if (id === '') return 'unknown';
+  const stripped = id.replace(/^session-/, '');
+  return (stripped || id).slice(0, 8);
+}
+
 /** header.id 优先，回落顶层 id；拿不到返回 'unknown'（与宿主其他监听器同口径）。 */
 export function sessionIdOf(session) {
   if (!session || typeof session !== 'object') return 'unknown';
@@ -418,6 +429,8 @@ export function createBridge(options = {}) {
   const childParents = new Map();
   const terminalTimers = new Map();
   const idleTimers = new Map();
+  /** 标题缓存的上限：按插入顺序淘汰，防长跑进程无限增长（会话名只有几十字符，512 条足够） */
+  const MAX_REMEMBERED_TITLES = 512;
   const queue = new Map();
   const urgent = new Set();
 
@@ -606,14 +619,35 @@ export function createBridge(options = {}) {
     idleTimers.set(entry.sessionId, timer);
   }
 
+  /**
+   * 记住会话标题。**生命周期与会话条目解耦**：DSH 对每个会话只发一次 `session/title`，
+   * 而条目会在每轮结束时被清掉（终态过期 / aborted / 空闲 / TTL）。标题若跟着条目一起删，
+   * 下一轮就只能退回 id 兜底——现象正是「第二轮起显示 `session-：…`」。
+   */
+  function rememberTitle(sessionId, title) {
+    if (!title) return;
+    titles.delete(sessionId); // 重新插入到末尾：近似 LRU
+    titles.set(sessionId, title);
+    while (titles.size > MAX_REMEMBERED_TITLES) {
+      const oldest = titles.keys().next().value;
+      if (oldest === undefined) break;
+      titles.delete(oldest);
+    }
+  }
+
+  /** 会话真的没了（disposed）才丢标题；条目清空不属于这里。 */
+  function forgetTitle(sessionId) {
+    titles.delete(sessionId);
+  }
+
   function entryFor(sessionId, session) {
     let entry = sessions.get(sessionId);
     const title = titles.get(sessionId) ?? sessionTitleOf(session);
-    if (title) titles.set(sessionId, title);
+    if (title) rememberTitle(sessionId, title);
     if (!entry) {
       entry = {
         sessionId,
-        sessionName: title ?? sessionId.slice(0, 8) ?? 'unknown',
+        sessionName: title ?? fallbackSessionName(sessionId),
         state: null,
         text: null,
         textSource: null,
@@ -639,7 +673,7 @@ export function createBridge(options = {}) {
   }
 
   function childLabel(childId) {
-    return titles.get(childId) ?? childId.slice(0, 8);
+    return titles.get(childId) ?? fallbackSessionName(childId);
   }
 
   function subagentText(entry) {
@@ -704,7 +738,7 @@ export function createBridge(options = {}) {
     cancelIdleClear(entry);
     clearTerminalTimer(entry);
     sessions.delete(sessionId);
-    titles.delete(sessionId);
+    // 标题**不删**：它属于会话，不属于这一轮的条目（见 rememberTitle 的说明）。
     for (const [childId, parentId] of [...childParents]) {
       if (parentId === sessionId) childParents.delete(childId);
     }
@@ -782,6 +816,7 @@ export function createBridge(options = {}) {
     const type = String(event?.type ?? '');
     if (type === 'session/disposed') {
       removeSubagent(parent, childId, true);
+      forgetTitle(childId);
       return;
     }
     if (type === 'turn/end') {
@@ -801,7 +836,7 @@ export function createBridge(options = {}) {
     const sessionId = sessionIdOf(session);
     const title = titleOf(event?.data?.title);
     if (sessionId === 'unknown' || !title) return;
-    titles.set(sessionId, title);
+    rememberTitle(sessionId, title);
     if (isSubagentSession(session)) {
       updateChildTitle(sessionId, parentSessionIdOf(session) ?? childParents.get(sessionId) ?? null, title);
       return;
@@ -1042,6 +1077,7 @@ export function createBridge(options = {}) {
       }
       case 'session/disposed': {
         clearSession(entry.sessionId, true);
+        forgetTitle(entry.sessionId); // 会话真的没了：这时才丢标题
         break;
       }
       default:
@@ -1091,7 +1127,9 @@ export function createBridge(options = {}) {
   function handleAgentDisposed(payload) {
     if (disposed) return;
     const sessionId = agentSessionIdOf(payload);
-    if (sessionId !== 'unknown') clearSession(sessionId, true);
+    if (sessionId === 'unknown') return;
+    clearSession(sessionId, true);
+    forgetTitle(sessionId);
   }
 
   function idleThreshold(entry) {
