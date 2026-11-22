@@ -172,7 +172,8 @@ describe('外部状态灯 —— 每会话 TTL 与旧客户端兼容', () => {
       ttlSec: 0,
     });
     assert.equal(publisher.store.has(EXTERNAL_STATUS_SESSION), true);
-    assert.equal(publisher.store.snapshot().sessionName, 'dsh-pet-');
+    // 旧客户端没有会话名 → 不编造占位名（`dsh-pet-`）；气泡只显示 text。
+    assert.equal(publisher.store.snapshot().sessionName, null);
 
     publisher.applyExternal({ sessionId: null, sessionName: null, state: null, text: null, ttlSec: 0 });
     assert.equal(publisher.store.has(EXTERNAL_STATUS_SESSION), false);

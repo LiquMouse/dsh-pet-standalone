@@ -103,12 +103,16 @@ const ROUTE_PREFIX = '/dsh-pet-ng-7340';
 // 这里不再有 host 侧拷贝——文件宠物与主宠物一样，统一从 readAllConfig 的成品读取。
 // ---------------------------------------------------------------------------
 
-/** 从 session header / 顶层标题取会话显示名；取不到时用 session id 前 8 位。 */
-function workSessionNameOf(session: unknown, sessionId: string): string {
+/**
+ * 从 session header / 顶层标题取会话显示名；**取不到时返回 null**（由调用方决定要不要兜底）。
+ *
+ * 绝不能在这里无条件回落 id 前 8 位：每个事件都会把这个值传给 setState 覆盖条目，
+ * 于是 `session/title` 刚设好的真名会被下一次 tool/call 刷成 `session-` 这种占位值。
+ */
+function workSessionNameOf(session: unknown): string | null {
   const s = session as { title?: unknown; name?: unknown; header?: { title?: unknown; name?: unknown } | null } | null;
   const raw = s?.header?.title ?? s?.header?.name ?? s?.title ?? s?.name;
-  const title = truncateText(raw, 80);
-  return title ?? fallbackSessionName(sessionId);
+  return truncateText(raw, 80);
 }
 
 /** 宿主主体：注册 `/dsh-pet-ng-7340` 前缀路由（全部业务端点的唯一实现）。 */
@@ -304,7 +308,10 @@ export function apply(ctx: any): void {
           (session as { id?: unknown } | null)?.id ??
           'unknown',
       );
-      const sessionName = workSessionNameOf(session, sessionId);
+      // 条目已存在时只传标题（null = 保留 store 里的原值）；新建条目才用 id 兜底，
+      // 保证第一拍就有名字，又不会用占位名把后续到达/已有的真标题刷掉。
+      const sessionTitle = workSessionNameOf(session);
+      const sessionName = sessionTitle ?? (workStatus.has(sessionId) ? null : fallbackSessionName(sessionId));
 
       // 标题变化：只更新已存在条目的显示名，不制造幽灵条目。
       if (type === 'session/title') {

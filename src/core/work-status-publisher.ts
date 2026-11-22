@@ -11,7 +11,6 @@
  */
 import {
   EXTERNAL_STATUS_SESSION,
-  fallbackSessionName,
   WorkStatusStore,
   type ExternalWorkStatusInput,
   type WorkStatusSnapshot,
@@ -70,7 +69,9 @@ export function createWorkStatusPublisher(options: WorkStatusPublisherOptions): 
 
   const applyExternal = (input: ExternalWorkStatusInput): void => {
     const sessionId = input.sessionId ?? EXTERNAL_STATUS_SESSION;
-    const sessionName = input.sessionName ?? fallbackSessionName(sessionId);
+    // 调用方没带名字就交给 store 保留原值（null），**不要**用 id 兜底编造 `session-` / `dsh-pet-`：
+    // 那种占位名每次写入都会覆盖掉 bridge 报来的真标题。
+    const sessionName = input.sessionName;
 
     // 每次写入都重排该 session 的 TTL：后一次写入代表"任务还在继续"，不该被上一条定时器提前清掉。
     cancelExternalTimer(sessionId);
